@@ -1,0 +1,2 @@
+title: Detect
+tooltip: Reads a linked point cloud, finds floors, straight walls, doors, windows, columns, ceilings and roofs, and opens a preview. Can use a linked survey drawing (DWG) where the scan has gaps. Does not change the model.
