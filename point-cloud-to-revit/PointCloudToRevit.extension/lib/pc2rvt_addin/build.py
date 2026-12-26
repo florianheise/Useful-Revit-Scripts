@@ -7,20 +7,58 @@ from Autodesk.Revit import DB
 from System.Collections.Generic import List
 
 from pc2rvt_addin import FEET, inserts
-from pc2rvt_addin.plan import clean_loop, nearest, round_size
+from pc2rvt_addin.plan import clean_loop, nearest, round_size, unused_name, wall_type_name
 from pc2rvt_addin.roofs import create_roof, in_transaction, roof_levels
 
 LEVEL_MATCH = 0.05 / FEET  # a level this close to the scanned floor is used as it is
-TYPE_MISMATCH = 0.010 / FEET
+WALL_STEP = 0.010  # wall types are made in steps of 10 mm
+WALL_MATERIAL = "Finish"
 
 
 def type_name(element_type):
     return element_type.get_Parameter(DB.BuiltInParameter.SYMBOL_NAME_PARAM).AsString()
 
 
-def basic_wall_types(doc):
-    types = DB.FilteredElementCollector(doc).OfClass(DB.WallType)
-    return [t for t in types if t.Kind == DB.WallKind.Basic]
+def _finish(doc):
+    """Id of the material for the walls, which is made if the model has none of that name."""
+    for material in DB.FilteredElementCollector(doc).OfClass(DB.Material):
+        if material.Name == WALL_MATERIAL:
+            return material.Id
+    return DB.Material.Create(doc, WALL_MATERIAL)
+
+
+def _wall_type(doc, thickness, made):
+    """The wall type for a thickness in metres: one layer, named after its size.
+
+    made holds the types used so far. A type from an earlier run is used again, unless
+    someone gave it another thickness.
+    """
+    thickness = round_size(thickness, WALL_STEP)
+    name = wall_type_name(thickness)
+    if name in made:
+        return made[name]
+    basic = [
+        t for t in DB.FilteredElementCollector(doc).OfClass(DB.WallType) if t.Kind == DB.WallKind.Basic
+    ]
+    names = dict((type_name(t), t) for t in basic)
+    width = thickness / FEET
+    if name in names and abs(names[name].Width - width) < WALL_STEP / FEET / 10:
+        made[name] = names[name]
+        return made[name]
+    if not basic:
+        raise ValueError("This model has no basic wall type to start from.")
+    wall_type = basic[0].Duplicate(unused_name(name, names))
+    try:
+        wall_type.SetCompoundStructure(
+            DB.CompoundStructure.CreateSingleLayerCompoundStructure(
+                DB.MaterialFunctionAssignment.Structure, width, _finish(doc)
+            )
+        )
+    except Exception:
+        doc.Delete(wall_type.Id)  # its name promises a thickness that it does not have
+        raise
+    made[name] = wall_type
+    return wall_type
 
 
 def floor_types(doc):
@@ -190,7 +228,6 @@ def _build_ceilings(doc, storey, ceiling_type, level, number, report):
 def build(
     doc,
     result,
-    wall_types,
     floor_type,
     roof_type,
     minimum_confidence,
@@ -208,7 +245,7 @@ def build(
     report = []
     shortest = doc.Application.ShortCurveTolerance
     counts = {"walls": 0, "floors": 0, "roofs": 0, "ceilings": 0, "columns": 0, "skipped": 0}
-    attach, made = [], []
+    attach, made, wall_types = [], [], {}
     levels = list(DB.FilteredElementCollector(doc).OfClass(DB.Level))
     group = DB.TransactionGroup(doc, "Create from point cloud")
     group.Start()
@@ -257,11 +294,10 @@ def build(
                 if wall["confidence"] < minimum_confidence:
                     counts["skipped"] += 1
                     continue
-                width = wall["thickness"] / FEET
-                wall_type = nearest(width, wall_types, lambda item: item.Width)
                 base = wall["base"] / FEET
                 a, b = [DB.XYZ(p[0] / FEET, p[1] / FEET, base) for p in (wall["start"], wall["end"])]
                 try:
+                    wall_type = _wall_type(doc, wall["thickness"], wall_types)
                     created = DB.Wall.Create(
                         doc,
                         DB.Line.CreateBound(a, b),
@@ -287,17 +323,6 @@ def build(
                 made.append((number, index, created, level, wall))
                 if wall["under_roof"]:
                     attach.append((number, index, created, wall["under_roof"]))
-                if abs(wall_type.Width - width) > TYPE_MISMATCH:
-                    report.append(
-                        "Level {} wall {} is {:.0f} mm in the scan. The closest type is {} "
-                        "({:.0f} mm).".format(
-                            number,
-                            index,
-                            wall["thickness"] * 1000,
-                            type_name(wall_type),
-                            wall_type.Width * FEET * 1000,
-                        )
-                    )
             if ceiling_type is not None:
                 counts["ceilings"] += _build_ceilings(doc, storey, ceiling_type, level, number, report)
             if columns:

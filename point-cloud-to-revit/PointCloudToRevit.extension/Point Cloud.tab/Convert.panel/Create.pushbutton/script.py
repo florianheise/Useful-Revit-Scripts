@@ -10,7 +10,7 @@ output = script.get_output()
 found = jobs.latest_result(doc.PathName or doc.Title)
 if not found:
     forms.alert("Run Detect on this model first.", exitscript=True)
-folder, result = found
+folder, result = found  # with the corrections from Mark up, if there are any
 if result.get("engine") != ENGINE:
     forms.alert("The add-on has been updated. Run Detect again first.", exitscript=True)
 if not result["storeys"] and not result["roofs"]:
@@ -18,7 +18,8 @@ if not result["storeys"] and not result["roofs"]:
 
 minimum = 0.0
 walls = [w for storey in result["storeys"] for w in storey["walls"]]
-if walls:
+edited = result.get("edited", False)
+if walls and not edited:
     choices = {}
     for label, limit in (("All", 0.0), ("Confidence 0.5 or more", 0.5), ("Confidence 0.75 or more", 0.75)):
         choices["{} ({} walls)".format(label, sum(w["confidence"] >= limit for w in walls))] = limit
@@ -27,19 +28,8 @@ if walls:
         script.exit()
     minimum = choices[picked]
 
-names, types, floor, floors = [], {}, None, {None: None}
+floor, floors = None, {None: None}
 if result["storeys"]:
-    types = dict(
-        ("{} ({:.0f} mm)".format(build.type_name(t), t.Width * 304.8), t) for t in build.basic_wall_types(doc)
-    )
-    names = forms.SelectFromList.show(
-        sorted(types),
-        title="Wall types to use (closest thickness wins)",
-        multiselect=True,
-    )
-    if not names:
-        script.exit()
-
     floors = dict((build.type_name(t), t) for t in build.floor_types(doc))
     floor = forms.SelectFromList.show(sorted(floors), title="Floor type")
     if not floor:
@@ -108,7 +98,6 @@ if result["storeys"] and not result["levels_given"]:
 report = build.build(
     doc,
     result,
-    [types[n] for n in names],
     floors[floor],
     roof,
     minimum,
@@ -118,6 +107,8 @@ report = build.build(
     ceiling,
     roof_levels,
 )
+if edited:
+    report.insert(0, "Made from your marked-up version.")
 jobs.write_report(folder, report)
 for line in report:
     print(line)

@@ -2,6 +2,7 @@
 
 import base64
 import html
+import json
 import struct
 import zlib
 
@@ -46,37 +47,69 @@ def _png(gray):
     )
 
 
-def _plan(points, storey):
-    low_z = storey["elevation"] + 0.1
-    high_z = storey["elevation"] + storey["height"] - 0.1
-    return _drawing(
-        points[(points[:, 2] > low_z) & (points[:, 2] < high_z), :2],
-        storey["floors"],
-        storey["walls"],
-        [],
-        storey["columns"],
-    )
+def _cut(points, storey):
+    """Plan positions of the points between the floor and the ceiling."""
+    low = storey["elevation"] + 0.1
+    high = storey["elevation"] + storey["height"] - 0.1
+    return points[(points[:, 2] > low) & (points[:, 2] < high), :2]
 
 
-def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
-    if not len(band):
-        return ""
+def _near_ceilings(points, storey):
+    """Plan positions of the points around the ceilings, or None if there are none."""
+    heights = [c["elevation"] for c in storey["ceilings"]]
+    if not heights:
+        return None
+    return points[(points[:, 2] > min(heights) - 0.1) & (points[:, 2] < max(heights) + 0.1), :2]
+
+
+def _raster(band, finest=0.03, largest=2000):
+    """Picture of points on plan: (data URI, lower left corner, size), in metres."""
     low, high = band.min(axis=0) - 0.5, band.max(axis=0) + 0.5
-    size = high - low
-    pixel = max(0.03, size.max() / 2000)
-    shape = np.ceil(size / pixel).astype(int)
+    pixel = max(finest, (high - low).max() / largest)
+    shape = np.ceil((high - low) / pixel).astype(int)
     ij = np.minimum(((band - low) / pixel).astype(int), shape - 1)
     counts = np.bincount(ij[:, 0] * shape[1] + ij[:, 1], minlength=shape[0] * shape[1])
     counts = counts.reshape(shape).T[::-1]
     top = max(1.0, np.percentile(counts[counts > 0], 95))
     image = (255 - 130 * np.sqrt(np.minimum(counts / top, 1))).astype(np.uint8)
+    return "data:image/png;base64," + base64.b64encode(_png(image)).decode(), low, shape * pixel
+
+
+def write_plans(path, points, result):
+    """Writes the pictures of the scan that the page for corrections shows, see markup.py."""
+
+    def picture(band):
+        if band is None or not len(band):
+            return None
+        png, low, size = _raster(band, 0.02, 2500)
+        return {"png": png, "x": low[0], "y": low[1], "w": size[0], "h": size[1]}
+
+    plans = {
+        "storeys": [
+            {"plan": picture(_cut(points, s)), "ceilings": picture(_near_ceilings(points, s))}
+            for s in result["storeys"]
+        ],
+        "roofs": picture(points[:, :2]),
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(plans, f)
+
+
+def _plan(points, storey):
+    return _drawing(_cut(points, storey), storey["floors"], storey["walls"], [], storey["columns"])
+
+
+def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
+    if not len(band):
+        return ""
+    png, low, size = _raster(band)
+    top = low[1] + size[1]
 
     def xy(p):
-        return "%.3f,%.3f" % (p[0] - low[0], high[1] - p[1])
+        return "%.3f,%.3f" % (p[0] - low[0], top - p[1])
 
     parts = [
-        '<svg viewBox="0 0 %.3f %.3f"><image width="%.3f" height="%.3f" href="data:image/png;base64,%s"/>'
-        % (size[0], size[1], shape[0] * pixel, shape[1] * pixel, base64.b64encode(_png(image)).decode())
+        '<svg viewBox="0 0 %.3f %.3f"><image width="%.3f" height="%.3f" href="%s"/>' % (*size, *size, png)
     ]
     for loops in floors:
         path = " ".join("M" + " L".join(xy(p) for p in loop) + " Z" for loop in loops)
@@ -194,10 +227,8 @@ def _ceiling_section(points, storey):
     ceilings = storey["ceilings"]
     if not ceilings:
         return ""
-    low, high = [f(c["elevation"] for c in ceilings) for f in (min, max)]
-    seen = points[(points[:, 2] > low - 0.1) & (points[:, 2] < high + 0.1), :2]
     return "<h3>Ceilings, with their elevation in metres</h3>" + _drawing(
-        seen, [], storey["walls"], [], ceilings=ceilings
+        _near_ceilings(points, storey), [], storey["walls"], [], ceilings=ceilings
     )
 
 

@@ -45,8 +45,20 @@ def write_report(folder, lines):
         f.write(u"\n".join(lines) + u"\n")
 
 
-def latest_result(document_key):
-    """(folder, result) of the newest finished job for this model, or None."""
+def read_settings():
+    """Choices that belong to this computer, such as the folder for training examples."""
+    try:
+        return read_json(os.path.join(HOME, "settings.json"))
+    except (IOError, OSError, ValueError):
+        return {}
+
+
+def latest_result(document_key, corrected=True):
+    """(folder, result) of the newest finished job for this model, or None.
+
+    With corrected, the version from the page for corrections is used if there is one.
+    Its result has "edited" set.
+    """
     if not os.path.isdir(JOBS):
         return None
     for name in sorted(os.listdir(JOBS), reverse=True):
@@ -54,6 +66,9 @@ def latest_result(document_key):
         result = os.path.join(folder, "result.json")
         if os.path.isfile(result):
             if read_json(os.path.join(folder, "job.json")).get("document") == document_key:
+                edited = os.path.join(folder, "edited.json")
+                if corrected and os.path.isfile(edited):
+                    return folder, dict(read_json(edited), edited=True)
                 return folder, read_json(result)
     return None
 
@@ -106,17 +121,28 @@ def delete_jobs(folders):
     return failed
 
 
-def run_engine(folder):
-    """Run the detector and return its log. Raises RuntimeError if it fails."""
-    info = ProcessStartInfo(PYTHON, '-m pc2rvt "{}"'.format(folder))
-    info.WorkingDirectory = folder
+def _engine(module, *folders):
+    """How to start a part of the engine, without a window."""
+    # A backslash before the closing quote would escape it.
+    folders = " ".join('"{}"'.format(folder.rstrip("\\")) for folder in folders)
+    info = ProcessStartInfo(PYTHON, "-m {} {}".format(module, folders))
+    info.WorkingDirectory = HOME
     info.UseShellExecute = False
     info.CreateNoWindow = True
-    info.RedirectStandardOutput = True
-    info.RedirectStandardError = True
     # pyRevit may point these at its own Python.
     info.EnvironmentVariables.Remove("PYTHONHOME")
     info.EnvironmentVariables["PYTHONPATH"] = ENGINE
+    return info
+
+
+def run_engine(*folders, **options):
+    """Run the detector, or another module of the engine, and return what it prints.
+
+    Raises RuntimeError if it fails.
+    """
+    info = _engine(options.get("module", "pc2rvt"), *folders)
+    info.RedirectStandardOutput = True
+    info.RedirectStandardError = True
     process = Process.Start(info)
     errors = process.StandardError.ReadToEndAsync()
     output = process.StandardOutput.ReadToEnd()
@@ -124,6 +150,23 @@ def run_engine(folder):
     if process.ExitCode != 0:
         raise RuntimeError(errors.Result.strip() or output.strip())
     return output.strip()
+
+
+def open_markup(folder):
+    """Open the page for corrections in the browser. Raises RuntimeError if it does not start.
+
+    The page needs a small program behind it, which stops by itself when the page is closed.
+    """
+    log = os.path.join(folder, "markup.log")
+    if os.path.isfile(log):
+        os.remove(log)
+    process = Process.Start(_engine("pc2rvt.markup", folder))
+    if process.WaitForExit(4000) and process.ExitCode != 0:
+        text = "It stopped at once."
+        if os.path.isfile(log):
+            with io.open(log, encoding="utf-8") as f:
+                text = f.read().strip().split("\n")[-1]
+        raise RuntimeError(text)
 
 
 def open_file(path):

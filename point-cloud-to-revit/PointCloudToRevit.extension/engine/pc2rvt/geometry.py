@@ -169,6 +169,9 @@ def is_simple(loop):
             if i == 0 and j == n - 1:
                 continue
             c, d = p[j], p[(j + 1) % n]
+            # Two sides on one line, such as either side of a porch, need not meet.
+            if (np.maximum(a, b) < np.minimum(c, d)).any() or (np.maximum(c, d) < np.minimum(a, b)).any():
+                continue
             if side(a, b, c) * side(a, b, d) <= 0 and side(c, d, a) * side(c, d, b) <= 0:
                 return False
     return True

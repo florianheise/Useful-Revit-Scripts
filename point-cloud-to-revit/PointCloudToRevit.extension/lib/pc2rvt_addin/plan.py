@@ -33,6 +33,10 @@ def unused_name(name, taken):
     return result
 
 
+def wall_type_name(thickness):
+    return "Existing {:.0f} mm".format(thickness * 1000)
+
+
 def size_name(name, sizes):
     """Name of a type made to size, such as "Single 920 x 2040 mm (scan)"."""
     return "{} {} mm (scan)".format(name, " x ".join("{:.0f}".format(s * 1000) for s in sizes))

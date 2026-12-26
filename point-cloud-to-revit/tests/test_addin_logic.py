@@ -12,6 +12,7 @@ from pc2rvt_addin.plan import (
     size_name,
     slope_edge,
     unused_name,
+    wall_type_name,
 )
 from pc2rvt_addin.tiles import make_tiles, read_tile
 
@@ -97,3 +98,8 @@ def test_roofs_of_about_the_same_height_share_a_level():
 def test_unused_name():
     assert unused_name("Roof", ["Level 1"]) == "Roof"
     assert unused_name("Roof", ["Roof", "Roof 2"]) == "Roof 3"
+
+
+def test_wall_types_are_named_after_their_thickness():
+    assert wall_type_name(round_size(0.1124)) == "Existing 110 mm"
+    assert wall_type_name(round_size(0.2876)) == "Existing 290 mm"

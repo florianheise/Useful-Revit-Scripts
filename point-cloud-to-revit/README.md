@@ -18,11 +18,40 @@ A **Point Cloud** tab appears.
 1. Link the ReCap file (`.rcp` or `.rcs`).
 2. Open a 3D view and set a section box around the area. Start with one or two storeys. Include the floor and the ceiling.
 3. Click **Detect**. Choose whether to find the floor levels in the scan or use levels you have drawn in the model. It does not change the model. A plan of what it found opens in your browser.
-4. Check the plan, then click **Create**. Choose which walls to keep, your wall, floor, door, window, ceiling and roof types, and how to handle levels. For doors and windows you can also cut plain openings, which needs no family. One undo removes everything. What Create reports is also saved as `create-report-….txt` in the job folder.
+4. If the plan has mistakes, click **Mark up** and correct them. See [Correct the plan](#correct-the-plan).
+5. Click **Create**. It uses your marked-up version if there is one. Choose which walls to keep, your floor, door, window, ceiling and roof types, and how to handle levels. For doors and windows you can also cut plain openings, which needs no family. One undo removes everything. What Create reports is also saved as `create-report-….txt` in the job folder.
+
+Create makes the wall types itself, in steps of 10 mm. They are named after their thickness, such as `Existing 110 mm`, and have one layer in a material called `Finish`. Types and a `Finish` material that are already there are used again. "Existing" is only in the name: the add-on does not set the phase of the walls.
 
 **Jobs folder** opens the files of every Detect run. **Delete old jobs** clears them, after asking, and keeps the latest result of each model because Create uses it.
 
 Each new element's Comments parameter records the measured thickness and, for walls, the confidence.
+
+## Correct the plan
+
+**Mark up** opens the plan in your browser, over a picture of the scan. Use a mouse, a pen or a finger. It saves as you go, and **Undo** takes any step back. The original result is kept.
+
+- **Sketch walls:** draw roughly along a wall. It is straightened, moved onto the wall in the scan and given the thickness measured there. If only one face was scanned it gets the thickness you set. Hold Shift to keep it exactly where you draw it.
+- **Paint** adds to a floor, ceiling or roof, or starts a new one. Edges near a wall face are drawn onto it.
+- **Rub out** removes the walls, openings and columns you stroke across, or takes away part of a floor, ceiling or roof.
+- **Select** moves things, changes sizes and heights, or deletes them.
+- There are also tools for straight walls, doors, windows, columns, holes, and areas drawn corner by corner.
+
+The page runs on your own computer and sends nothing out. Doors, windows and columns sit on the walls and levels that Detect found. A level cannot be added on the page: draw it in Revit and run Detect with your own levels.
+
+## Save examples
+
+**Save example** stores a corrected building in a folder that you pick, to test the detection against. It saves the scan next to the correct walls, floors, ceilings, roofs and openings, taken from the finished Revit model or from your marked-up plan. The files do not contain the name of the model, but they do hold the scan of the building, so treat them as private.
+
+The detection does not learn from these by itself. They show whether a change to it helps buildings in general. To score it on every example, run this from `PointCloudToRevit.extension/engine` with the engine's Python:
+
+    %LOCALAPPDATA%\PointCloudToRevit\venv\Scripts\python -m pc2rvt.score "D:\path\to\examples"
+
+Put the folder on a shared or synced drive to use it from several computers.
+
+## Move to another computer
+
+Copy this folder, but not `venv`, which only works on the computer it was made on. Then follow [Install](#install) there from step 1. Jobs stay in `%LOCALAPPDATA%\PointCloudToRevit\jobs` on each computer. Copy that folder as well if you want to continue with old results.
 
 ## What to expect
 
@@ -58,11 +87,11 @@ It gives a first draft to check, not a finished model.
 | Part | Runs in | Does |
 | --- | --- | --- |
 | `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements |
-| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns, ceilings and roofs, draws the preview |
+| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns, ceilings and roofs, draws the preview, runs the mark-up page |
 
 Revit limits how many points it returns per request, and returns an arbitrary subset if more would match. The add-on asks for 500,000 at a time. Any tile that comes back full is halved and read again, so no points are silently lost.
 
-The two parts exchange files in `%LOCALAPPDATA%\PointCloudToRevit\jobs`. The full points are deleted after each run. The results are kept, with a copy of the scan thinned to 50 mm that helps to find out why something was missed.
+The two parts exchange files in `%LOCALAPPDATA%\PointCloudToRevit\jobs`. The full points are deleted after each run. The results are kept, with a thinned copy of the scan (`scan.npz`). The mark-up page and the examples use it, and it helps to find out why something was missed.
 
 Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 
@@ -72,6 +101,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** Detect and Create have run on a real two-storey house. Detect found seven roof planes, but Create made no roofs, for a reason that was not recorded. This version catches such errors, tries other ways and saves the reason. It has not been run in Revit yet. Outside Revit, on a thinned copy of that scan, it found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. Some were missed and some are false.
-- **Not confirmed in Revit:** roofs, roof levels, ceilings, and how Revit joins the new walls.
+- **Mark-up page:** driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
+- **Not confirmed in Revit:** the made wall types, Mark up, Save example, roofs, roof levels, ceilings, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.
