@@ -173,8 +173,8 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     floors_of = tidy_floors(floors_of, beside, axis, settings.min_floor_opening, arcs_of)
     ceilings_of = tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, beside, axis, grid)
     roofs = find_roofs(points, storeys, grid, settings, planes, axis)
-    roofs = complete(roofs, points, storeys, beside, floors_of, ceilings_of, axis)
     soffits_of = soffits_of_all(points, storeys, walls_of, floors_of, ceilings_of, beside, axis, grid)
+    roofs = complete(roofs, points, storeys, beside, floors_of, ceilings_of, axis, soffits_of)
     roofs = without_soffits(roofs, soffits_of)
     for ceilings, soffits in zip(ceilings_of, soffits_of):
         ceilings += [s for s in soffits if not roof_there(s, roofs)]

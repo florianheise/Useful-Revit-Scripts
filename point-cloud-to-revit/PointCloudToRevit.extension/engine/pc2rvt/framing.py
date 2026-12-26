@@ -24,6 +24,8 @@ MAX_STEP = 2.5  # deeper steps in the walls are steps in the roof too
 MAX_BAY = 4.0  # wider bays and recesses have a roof of their own shape
 AGREE = 0.15  # metres between the scan and the framed roof
 ENOUGH = 0.8  # share of the scanned slopes that must agree
+CUT_OFF = 2.0  # what it costs to leave out a square metre of a scanned slope above the ridge
+PORCH = 0.5  # the roof reaches this far past the walls, so only wider soffits make it larger
 
 
 class _Eaves:
@@ -187,7 +189,7 @@ def frame(outline, planes, pitch=None, eaves_z=None, gables=False, higher=()):
         a, b, c = edges[k].plane(pitch, eaves_z)
         plane = Plane(float(a), float(b), float(c), np.zeros((0, 3)))
         on = inside(loop, points[:, :2]) if len(points) else np.zeros(0, bool)
-        good = np.abs(points[on, 2] - plane.z(points[on, :2])) < AGREE if on.any() else np.zeros(0, bool)
+        good = np.abs(points[on, 2] - plane.z(points[on, :2])) < AGREE
         fits.append(good.sum())
         seen = np.unique(np.floor(points[on][good, :2] / 0.1), axis=0) if good.any() else cells[:0]
         if edges[k].scanned:
@@ -199,6 +201,15 @@ def frame(outline, planes, pitch=None, eaves_z=None, gables=False, higher=()):
     shown = len(cells) * 0.01
     agree = sum(fits) / max(len(points), 1)
     fit = agree * shown / max(shown + 0.5 * missing, 0.01) - 0.03 * len(edges)
+    for p in planes:
+        same = [
+            float(plane.z(loop).max())
+            for plane, loop, _ in result
+            if plane.a * p.a + plane.b * p.b > 0.98 * plane.slope * p.slope
+        ]
+        # Where the scan goes on above the ridge, the ridge must be higher and further on.
+        above = p.points[:, 2] > max(same, default=np.inf) + AGREE
+        fit -= CUT_OFF * len(np.unique(np.floor(p.points[above, :2] / 0.1), axis=0)) * 0.01
     return result, pitch, eaves_z, fit
 
 
@@ -217,11 +228,27 @@ def _raster(loops, grid, xy):
     return covered.reshape(grid.shape)
 
 
-def complete(roofs, points, storeys, groups, floors_of, ceilings_of, axis):
+def _porches(soffits, storeys, turn, grid, xy, rooms):
+    """Where the roof of the rooms goes on over porches and balconies, as far as a wall would."""
+    # The soffit under a floor belongs to that floor and not to a roof.
+    loops = [
+        soffit.loops[0] @ turn.T
+        for soffit in soffits
+        if not any(-0.1 < storey.floor.z - soffit.z < 1.0 for storey in storeys)
+    ]
+    if not loops:
+        return np.zeros(grid.shape, bool)
+    # The outer part is the overhang that every wall has.
+    whole = ndimage.binary_closing(rooms | _raster(loops, grid, xy), np.ones((3, 3)), iterations=int(0.4 / CELL))
+    size = 2 * int(round(PORCH / CELL)) + 1
+    return ndimage.binary_erosion(whole, np.ones((size, size))) & ~rooms
+
+
+def complete(roofs, points, storeys, groups, floors_of, ceilings_of, axis, soffits_of=None):
     """Replace partly scanned pitched roofs by whole ones, and cover the rest of the building.
 
     groups lists the storeys that lie side by side. Roofs that do not fit the building
-    under them stay as they were scanned.
+    under them stay as they were scanned. soffits_of lists the soffits of each storey.
     """
     pitched = []
     for roof in roofs:
@@ -258,6 +285,8 @@ def complete(roofs, points, storeys, groups, floors_of, ceilings_of, axis):
         covered = ndimage.binary_closing(_raster(loops, grid, xy), np.ones((3, 3)), iterations=int(0.4 / CELL))
         above = _raster(higher, grid, xy)
         rough = [side for loop in loops for side in sides(loop)]
+        if soffits_of:
+            covered |= _porches([s for k in group for s in soffits_of[k]], storeys, turn, grid, xy, covered)
         (areas,) = tidy(covered.astype(int), grid, choose_lines(rough, JOG), PRICE, smallest=8.0)
         outlines = [area[0] for area in settle([areas], rough, JOG)[0]]
         floor = min(storeys[k].floor.z for k in group)
@@ -411,6 +440,20 @@ def _without_steps(outline):
                 trial = _plain(trial)
                 if len(trial) >= 4 and is_simple(trial) and polygon_area(trial) > 0:
                     yield trial
+    # A roof often runs on over a corner that is left out of the rooms, such as a porch.
+    for k in range(n):
+        after = (k + 1) % n
+        if n < 6 or min(lengths[k], lengths[after]) > MAX_STEP or max(lengths[k], lengths[after]) > 2 * MAX_BAY:
+            continue
+        (p, _), (q, _) = lines[k], lines[after]
+        if p[0] * q[1] - p[1] * q[0] > -0.9:
+            continue  # not a square corner that points inwards
+        a, b, c = outline[k], outline[after], outline[(k + 2) % n]
+        trial = outline.copy()
+        trial[after] = a + c - b
+        trial = _plain(trial)
+        if len(trial) >= 4 and is_simple(trial) and polygon_area(trial) > 0:
+            yield trial
 
 
 def _plain(loop):
