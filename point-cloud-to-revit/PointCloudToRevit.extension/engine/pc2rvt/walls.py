@@ -1,7 +1,7 @@
 """Finds straight walls between a floor and the ceiling above it.
 
-1. Keep plan cells where points are stacked up most of the storey height.
-2. Link neighbouring cells into straight wall faces.
+1. Find flat upright patches and join them into straight wall faces.
+2. Keep the parts of each face that are as tall as a wall in that place.
 3. Pair opposite faces with an unscanned gap between them. That gap is the
    inside of a wall. A face with no partner becomes a one-sided wall.
 4. Tidy up: join pieces, align to the building axes and close corners.
@@ -15,7 +15,14 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
-from .geometry import Grid, angle_between
+from .geometry import Grid, angle_between, thin
+from .roofs import _normals
+
+
+PATCH_CELL = 0.05  # spacing of the points used to find flat patches
+COLUMN = 0.05  # width of the strips in which the height of a face is measured
+SHEET_THICKNESS = 0.10  # assumed where both sides are open but only one face was found
+SHEET_LENGTH = 1.5  # shorter ones must meet a longer face, or are doors and cupboards
 
 
 @dataclass
@@ -68,87 +75,113 @@ class Face:
 
 
 class Evidence:
-    """Plan cells of one storey, with how much of the wall height each covers."""
+    """The points a storey's walls are looked for in, and where faces were confirmed."""
 
-    def __init__(self, points, storey, floor_grid, settings, roofs=()):
+    def __init__(self, points, storey, rooms, settings, roofs=()):
         low, high = storey.floor.z + 0.10, storey.ceiling_z - 0.10
-        near = ndimage.binary_dilation(storey.seen, iterations=int(0.8 / floor_grid.cell))
         band = points[(points[:, 2] > low) & (points[:, 2] < high)]
-        band = band[floor_grid.sample(near, band[:, :2])]
-        # Under a pitched roof the wall height varies from place to place.
-        top = np.full(len(band), high)
-        for roof in roofs:
+        band = band[rooms.grid.sample(rooms.search, band[:, :2])]
+        # The height to reach varies with the ceiling, and under a pitched roof.
+        top, lower = [rooms.grid.sample(t, band[:, :2]) - 0.10 for t in rooms.wall_top]
+        # Under a flat ceiling, a lower roof is a verandah alongside.
+        for roof in () if storey.ceiling_found else roofs:
             limit = roof.underside(band) - 0.15
             # A roof lower than this belongs to the storey below.
             under = (limit > low + 0.4) & (limit < top)
             under[under] = roof.covers(band[under, :2])
             top[under] = limit[under]
         keep = band[:, 2] < top
-        band, top = band[keep], top[keep]
-        self.empty = len(band) == 0
+        self.points, self.low = band[keep], low
+        self.tops = [top[keep], np.minimum(top, lower)[keep]]
+        self.empty = len(self.points) == 0
         if self.empty:
             return
-        cell = settings.spacing
-        self.grid = Grid(band[:, :2].min(axis=0), band[:, :2].max(axis=0), cell, 0.2)
-        ij = self.grid.index(band[:, :2])
-        step = max(0.10, 4 * settings.spacing)
-        layers = max(2, int((high - low) / step))
-        layer = np.minimum(((band[:, 2] - low) / (top - low) * layers).astype(int), layers - 1)
+        xy = self.points[:, :2]
+        self.grid = Grid(xy.min(axis=0), xy.max(axis=0), settings.spacing, 0.2)
+        self.any_mask = self.grid.mask(xy)
+        self.tall = np.zeros(self.grid.shape, bool)
+        self.tree = cKDTree(xy)
+        self.reach = max(0.02, 0.6 * settings.spacing)
 
-        flat = ij[:, 0] * self.grid.shape[1] + ij[:, 1]
-        cells, inverse, counts = np.unique(flat, return_inverse=True, return_counts=True)
-        occupied = np.zeros((len(cells), layers), bool)
-        occupied[inverse, layer] = True
-        centre = np.stack(
-            [np.bincount(inverse, weights=band[:, k]) / counts for k in (0, 1)], axis=1
-        )
-        self.any_mask = np.zeros(self.grid.shape, bool)
-        self.any_mask.ravel()[cells] = True
+    def runs(self, face, settings):
+        """The parts of a face that are as tall as a wall."""
+        half, middle = face.length / 2 + 0.3, (face.low + face.high) / 2
+        # Query along the line, so that a long face does not fetch the whole room.
+        steps = np.arange(-half, half + 0.1, 0.1)[:, None]
+        near = self.tree.query_ball_point(face.at(middle) + steps * face.direction, 0.08)
+        near = np.unique(np.concatenate([np.asarray(n, int) for n in near]))
+        if len(near) < 10:
+            return []
+        points = self.points[near]
+        offset = points[:, :2] - face.origin
+        on = np.abs(offset @ face.normal) < self.reach
+        points, along = points[on], (offset @ face.direction)[on]
+        if len(points) < 10:
+            return []
 
-        # A noisy face spreads over two cells, so judge each cell with its neighbours.
+        first = np.floor(along.min() / COLUMN) * COLUMN
+        column = ((along - first) / COLUMN).astype(int)
+        good = np.zeros(column.max() + 1, bool)
+        for top in self.tops:
+            good |= self._tall(points[:, 2], top[near][on], column, len(good), settings)
+
+        t = first + (np.arange(len(good)) + 0.5) * COLUMN
+        # Skip noise of one column and bridge it, before measuring the runs.
+        good = ndimage.binary_opening(ndimage.binary_closing(np.pad(good, 3), iterations=2), np.ones(3))[3:-3]
+        parts, count = ndimage.label(good)
+        found = []
+        for k in range(1, count + 1):
+            inside = t[parts == k]
+            low, high = inside[0] - COLUMN / 2, inside[-1] + COLUMN / 2
+            here = along[(along >= low) & (along <= high)]
+            found.append(Face(face.origin, face.direction, float(here.min()), float(here.max())))
+            line = np.arange(low, high, self.grid.cell / 2)[:, None]
+            ij = self.grid.index(face.origin + line * face.direction)
+            self.tall[ij[:, 0], ij[:, 1]] = True
+        return found
+
+    def _tall(self, z, top, column, count, settings):
+        """Which columns of a face are filled up to the given ceiling."""
+        below = z < top
+        if not below.any():
+            return np.zeros(count, bool)
+        z, top, column = z[below], top[below], column[below]
+        share = (z - self.low) / np.maximum(top - self.low, 0.1)
+        layers = max(5, int((np.median(top) - self.low) / max(0.10, 2.5 * settings.spacing)))
+        occupied = np.zeros((count, layers), bool)
+        occupied[column, np.clip((share * layers).astype(int), 0, layers - 1)] = True
+        # Judge each column with its neighbours, to even out noise and sparse parts.
+        joined = ndimage.binary_dilation(occupied, np.ones((3, 1)))
         # The upper half counts on its own because furniture hides the lower half.
-        tree = cKDTree(centre)
-        pairs = tree.query_pairs(1.3 * cell, output_type="ndarray")
-        joined = occupied.copy()
-        np.logical_or.at(joined, pairs[:, 0], occupied[pairs[:, 1]])
-        np.logical_or.at(joined, pairs[:, 1], occupied[pairs[:, 0]])
         cover = np.maximum(joined.mean(axis=1), joined[:, layers // 2 :].mean(axis=1))
         # Walls reach the ceiling. Wardrobes and shelves usually do not.
         reaches_top = joined[:, -max(1, layers // 5) :].any(axis=1)
-        tall = (
-            (cover >= settings.min_vertical_coverage)
-            & (occupied.sum(axis=1) >= 2)
-            & reaches_top
-        )
-        self.centre = centre[tall]
-        self.weight = counts[tall].astype(float)
+        return (cover >= settings.min_vertical_coverage) & reaches_top & occupied.any(axis=1)
 
 
-def find_faces(evidence, storey, floor_grid, settings):
-    xy, weight = evidence.centre, evidence.weight
-    if len(xy) < 5:
-        return []
-    cell = settings.spacing
+def find_faces(evidence, rooms, settings):
+    """Straight wall faces, from patches of points that lie on vertical planes."""
+    cell = max(PATCH_CELL, settings.spacing)
+    pts = thin(evidence.points, cell)
+    n = len(pts)
+    pairs = cKDTree(pts).query_pairs(2.6 * cell, output_type="ndarray")
+    step = pts[pairs[:, 1]] - pts[pairs[:, 0]]
+    # Leave the other face of a thin wall out of the direction.
+    normal, rough, count = _normals(pts, pairs[(step**2).sum(axis=1) < (1.6 * cell) ** 2])
+    on_plane = np.maximum(
+        np.abs((step * normal[pairs[:, 0]]).sum(axis=1)),
+        np.abs((step * normal[pairs[:, 1]]).sum(axis=1)),
+    ) < 0.5 * cell
+    normal, rough, count = _normals(pts, pairs[on_plane])
+    upright = (np.abs(normal[:, 2]) < 0.25) & (rough < 0.25 * cell) & (count >= 6)
 
-    # Direction of the wall at each cell, from the shape of its neighbourhood.
-    n = len(xy)
-    _, angle, spread = _local_shape(xy, weight, max(0.10, 4 * cell))
-    # Scan noise spreads a face over neighbouring cells. Pull them onto one line,
-    # looking only a short way so that the far side of a thin wall has no effect.
-    mean, _, _ = _local_shape(xy, weight, 2.2 * cell)
-    normal = np.stack([-np.sin(angle), np.cos(angle)], axis=1)
-    xy = xy + ((mean - xy) * normal).sum(axis=1)[:, None] * normal
-
-    # Link cells only along the wall, so the two faces of a wall stay separate.
-    link = cKDTree(xy).query_pairs(max(0.08, 3 * cell), output_type="ndarray")
-    a, b = link[:, 0], link[:, 1]
-    step = xy[b] - xy[a]
-    across_a = np.abs(-np.sin(angle[a]) * step[:, 0] + np.cos(angle[a]) * step[:, 1])
-    across_b = np.abs(-np.sin(angle[b]) * step[:, 0] + np.cos(angle[b]) * step[:, 1])
+    a, b = pairs[:, 0], pairs[:, 1]
     good = (
-        (angle_between(angle[a], angle[b]) < np.radians(10))
-        & (np.maximum(across_a, across_b) < 0.6 * cell)
-        & (np.minimum(spread[a], spread[b]) > 0.5)
+        upright[a]
+        & upright[b]
+        & (np.abs((normal[a] * normal[b]).sum(axis=1)) > np.cos(np.radians(12)))
+        & (np.abs((step * normal[a]).sum(axis=1)) < 0.35 * cell)
+        & (np.abs((step * normal[b]).sum(axis=1)) < 0.35 * cell)
     )
     graph = coo_matrix((np.ones(good.sum()), (a[good], b[good])), shape=(n, n))
     _, label = connected_components(graph, directed=False)
@@ -156,32 +189,17 @@ def find_faces(evidence, storey, floor_grid, settings):
     faces = []
     order = np.argsort(label, kind="stable")
     for members in np.split(order, np.flatnonzero(np.diff(label[order])) + 1):
-        if len(members) >= 4:
-            faces += _fit(xy[members], weight[members], cell)
+        if len(members) >= 12:
+            faces += _fit(pts[members, :2], np.ones(len(members)), 0.7 * cell)
+    faces = [f for f in faces if f.length >= 0.15]
+    faces = _merge_faces(faces, evidence, settings, small=0.4)
+    # Now test the height, on every point near the line and not only on the patches.
+    faces = [part for face in faces for part in evidence.runs(face, settings)]
     faces = _merge_faces(faces, evidence, settings)
     faces = [f for f in faces if f.length >= 0.2]
     for face in faces:
-        face.room_side = _room_side(face, storey, floor_grid)
+        face.room_side = _room_side(face, rooms)
     return faces
-
-
-def _local_shape(xy, weight, radius):
-    """Mean, direction and straightness (0 to 1) of the cells around each cell."""
-    n = len(xy)
-    pairs = cKDTree(xy).query_pairs(radius, output_type="ndarray")
-    i = np.concatenate([pairs[:, 0], pairs[:, 1], np.arange(n)])
-    j = np.concatenate([pairs[:, 1], pairs[:, 0], np.arange(n)])
-    w = weight[j]
-
-    def total(values):
-        return np.bincount(i, weights=values, minlength=n)
-
-    mean = np.stack([total(w * xy[j, k]) for k in (0, 1)], axis=1) / total(w)[:, None]
-    dx, dy = (xy[j] - mean[i]).T
-    sxx, syy, sxy = total(w * dx * dx), total(w * dy * dy), total(w * dx * dy)
-    angle = 0.5 * np.arctan2(2 * sxy, sxx - syy)
-    straight = np.hypot(sxx - syy, 2 * sxy) / np.maximum(sxx + syy, 1e-12)
-    return mean, angle, straight
 
 
 def _fit(xy, weight, cell):
@@ -204,7 +222,7 @@ def _fit(xy, weight, cell):
     return [Face(middle, direction, float(along.min()), float(along.max()))]
 
 
-def _merge_faces(faces, evidence, settings):
+def _merge_faces(faces, evidence, settings, small=None):
     """Join faces on the same line, across openings but not across open space."""
     faces = sorted(faces, key=lambda f: -f.length)
     changed = True
@@ -214,7 +232,7 @@ def _merge_faces(faces, evidence, settings):
             j = i + 1
             while j < len(faces):
                 other = faces[j]
-                joined = _join(face, other, evidence, settings)
+                joined = _join(face, other, evidence, settings, small)
                 if joined is None:
                     j += 1
                     continue
@@ -225,7 +243,7 @@ def _merge_faces(faces, evidence, settings):
     return faces
 
 
-def _join(face, other, evidence, settings):
+def _join(face, other, evidence, settings, largest_gap=None):
     ends = np.array([other.at(other.low), other.at(other.high)])
     offset = ends - face.origin
     across = offset @ face.normal
@@ -235,7 +253,7 @@ def _join(face, other, evidence, settings):
         return None
     along = np.sort(offset @ face.direction)
     gap = max(along[0] - face.high, face.low - along[1])
-    if gap > settings.max_opening_width:
+    if gap > (largest_gap or settings.max_opening_width):
         return None
     if gap > 0.25:
         # A door or window leaves a lintel or sill. Open space leaves nothing.
@@ -261,12 +279,16 @@ def _join(face, other, evidence, settings):
     return Face(middle, direction, float(t.min()), float(t.max()))
 
 
-def _room_side(face, storey, floor_grid):
+def _room_side(face, rooms):
+    """The side the face was scanned from. Behind it, inside the wall, there are no points."""
     t = np.arange(face.low, face.high + 0.05, 0.05)
     line = face.origin + t[:, None] * face.direction
     seen = [
         np.mean(
-            [floor_grid.sample(storey.seen, line + side * d * face.normal).mean() for d in (0.10, 0.15, 0.20)]
+            [
+                rooms.grid.sample(rooms.filled, line + side * d * face.normal).mean()
+                for d in (0.10, 0.15, 0.20)
+            ]
         )
         for side in (-1, 1)
     ]
@@ -289,7 +311,7 @@ def _intersect(intervals, low, high):
     return [(max(a, low), min(b, high)) for a, b in intervals if min(b, high) > max(a, low)]
 
 
-def pair_faces(faces, storey, floor_grid, settings):
+def pair_faces(faces, rooms, settings):
     candidates = []
     for i, a in enumerate(faces):
         for j in range(i + 1, len(faces)):
@@ -319,12 +341,14 @@ def pair_faces(faces, storey, floor_grid, settings):
         inward_a = a.room_side == side
         inward_b = b.room_side * flip == -side
         # Through a thin wall, the far face can seem to have the room behind it.
-        # The near face then points the same way, so there is only one room.
-        thin_wall = thickness < 0.25 and (
-            (inward_a and b.room_side * flip == side) or (inward_b and a.room_side == -side)
-        )
-        if (inward_a or inward_b) and not thin_wall:
-            continue
+        # What counts then is that there is nothing between the faces.
+        if inward_a or inward_b:
+            if thickness > 0.25:
+                continue
+            t = np.arange(low, high, 0.05)[:, None]
+            between = a.origin + t * a.direction + gap / 2 * a.normal
+            if rooms.grid.sample(rooms.filled, between).mean() > 0.4:
+                continue
         shift = float((b.origin - a.origin) @ a.direction)
         sense = float(np.sign(a.direction @ b.direction))
 
@@ -334,11 +358,12 @@ def pair_faces(faces, storey, floor_grid, settings):
         for t0, t1 in _intersect(free[i], low, high):
             for u0, u1 in _intersect(free[j], *to_b(t0, t1)):
                 s0, s1 = sorted((u0 * sense + shift, u1 * sense + shift))
-                if s1 - s0 < 0.2:
+                # A short thick piece is a pier, not worth breaking up a long face for.
+                if s1 - s0 < (0.2 if thickness < 0.25 else settings.min_wall_length):
                     continue
                 t = np.arange(s0, s1, 0.05)
                 centre = a.origin + t[:, None] * a.direction + gap / 2 * a.normal
-                if thickness > 0.15 and floor_grid.sample(storey.seen, centre).mean() > 0.3:
+                if thickness > 0.15 and rooms.grid.sample(rooms.open, centre).mean() > 0.3:
                     continue
                 free[i] = _subtract(free[i], s0, s1)
                 free[j] = _subtract(free[j], *to_b(s0, s1))
@@ -354,7 +379,14 @@ def pair_faces(faces, storey, floor_grid, settings):
     # What is left was scanned from one side only.
     for face, intervals in zip(faces, free):
         for low, high in intervals:
-            if high - low < settings.min_wall_length or face.room_side == 0:
+            if high - low < settings.min_wall_length:
+                continue
+            if face.room_side == 0:
+                # Points close by on both sides: a thin partition or sheet wall.
+                if high - low >= SHEET_LENGTH or (
+                    high - low >= 0.8 and _touches(face, low, high, faces)
+                ):
+                    walls.append(Wall(face.at(low), face.at(high), SHEET_THICKNESS, False))
                 continue
             thickness = _neighbour_thickness(face, low, high, walls)
             shift = -face.room_side * (thickness or settings.default_wall_thickness) / 2
@@ -367,6 +399,23 @@ def pair_faces(faces, storey, floor_grid, settings):
                 )
             )
     return walls
+
+
+def _touches(face, low, high, faces):
+    """True if either end of this part of a face meets a face in another direction."""
+    for tip in (face.at(low), face.at(high)):
+        for other in faces:
+            if angle_between(face.angle, other.angle) < np.radians(30):
+                continue
+            offset = tip - other.origin
+            along = offset @ other.direction
+            if (
+                other.length > high - low
+                and abs(offset @ other.normal) < 0.25
+                and other.low - 0.25 < along < other.high + 0.25
+            ):
+                return True
+    return False
 
 
 def _neighbour_thickness(face, low, high, walls):
@@ -426,9 +475,17 @@ def drop_overlaps(walls):
     otherwise become a second wall on top of the first.
     """
     kept = []
-    for wall in sorted(walls, key=lambda w: -w.length * (1.3 if w.two_sided else 1)):
+
+    def is_sheet(wall):
+        return not wall.two_sided and wall.thickness == SHEET_THICKNESS
+
+    order = sorted(walls, key=lambda w: (is_sheet(w), -w.length * (1.3 if w.two_sided else 1)))
+    for wall in order:
+        # A thin sheet just in front of a wall is a curtain, cupboard door or cladding.
+        sheet = is_sheet(wall)
         if not any(
-            covers(other, wall, 0.45 * (wall.thickness + other.thickness)) for other in kept
+            covers(other, wall, max(0.45 * (wall.thickness + other.thickness), 0.45 * sheet))
+            for other in kept
         ):
             kept.append(wall)
     return kept
@@ -559,7 +616,6 @@ def close_corners(walls):
 
 def score(walls, evidence):
     """Fill in coverage (share of the length with points) and confidence, 0 to 1."""
-    tall = evidence.grid.mask(evidence.centre)
     cell = evidence.grid.cell
     for wall in walls:
         t = np.arange(cell, wall.length, cell)
@@ -571,22 +627,25 @@ def score(walls, evidence):
                     + t[:, None] * wall.direction
                     + (side * wall.thickness + shift * cell) * wall.normal
                 )
-                best |= evidence.grid.sample(tall, line)
+                best |= evidence.grid.sample(evidence.tall, line)
         wall.coverage = float(best.mean()) if len(t) else 0.0
         certainty = 1.0 if wall.two_sided else 0.7
         size = min(1.0, 0.6 + 0.2 * wall.length)
         wall.confidence = round(certainty * size * min(1.0, 0.3 + 0.9 * wall.coverage), 2)
 
 
-def find_walls(points, storey, floor_grid, settings, roofs=()):
-    evidence = Evidence(points, storey, floor_grid, settings, roofs)
+def find_walls(points, storey, rooms, settings, roofs=()):
+    evidence = Evidence(points, storey, rooms, settings, roofs)
     if evidence.empty:
         return []
-    faces = find_faces(evidence, storey, floor_grid, settings)
-    walls = merge_walls(pair_faces(faces, storey, floor_grid, settings))
+    faces = find_faces(evidence, rooms, settings)
+    walls = merge_walls(pair_faces(faces, rooms, settings))
     align(walls, main_axis(walls))
     walls = drop_overlaps(merge_walls(walls))
     close_corners(walls)
     walls = [w for w in walls if w.length >= settings.min_wall_length]
+    if rooms.fenced:
+        # A wall of the building has something overhead on one side. A fence does not.
+        walls = [w for w in walls if max(rooms.beside(w, rooms.covered)) > 0.4]
     score(walls, evidence)
     return walls

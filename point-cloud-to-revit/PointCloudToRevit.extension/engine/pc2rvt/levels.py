@@ -7,6 +7,8 @@ from scipy import ndimage
 
 from .geometry import Grid, polygon_area, simplify_loop, square_up, trace_loops
 
+SPLIT_LEVEL = 1.0  # floors closer than this belong to one storey
+
 
 @dataclass
 class Surface:
@@ -151,17 +153,32 @@ def keep_real_storeys(storeys, settings):
 
 
 def storeys_at_levels(levels, storeys, points, grid, settings):
-    """One storey at each given elevation, whatever else was found."""
-    result = []
+    """A storey for each given elevation, whatever else was found.
+
+    Each scanned floor is used once. A level left without one is still returned,
+    with no floor, so that the caller can look for a room at that height.
+    """
     levels = sorted(levels)
+    pairs = sorted(
+        (not s.ceiling_found, abs(s.floor.z - level), k, i)
+        for k, level in enumerate(levels)
+        for i, s in enumerate(storeys)
+        if abs(s.floor.z - level) <= settings.level_tolerance
+    )
+    chosen, used = {}, set()
+    for _, _, k, i in pairs:
+        if k not in chosen and i not in used:
+            chosen[k] = replace(storeys[i], elevation=levels[k])
+            used.add(i)
+
+    result = []
     for k, level in enumerate(levels):
-        near = [s for s in storeys if abs(s.floor.z - level) <= settings.level_tolerance]
-        if near:
-            best = min(near, key=lambda s: (not s.ceiling_found, abs(s.floor.z - level)))
-            result.append(replace(best, elevation=level))
+        if k in chosen:
+            result.append(chosen[k])
             continue
         # The scan shows no floor here. Walls can still be found above the level.
-        above = levels[k + 1] - 0.2 if k + 1 < len(levels) else level + 2.7
+        higher = [other for other in levels[k + 1 :] if other - level >= settings.min_storey_height]
+        above = higher[0] - 0.2 if higher else level + 2.7
         band = points[(points[:, 2] > level + 0.1) & (points[:, 2] < above)]
         if not len(band):
             continue
@@ -175,14 +192,42 @@ def storeys_at_levels(levels, storeys, points, grid, settings):
     return result
 
 
-def trace_floor(points, storey, walls, axis, settings, floor_grid):
-    """Floor boundaries: a list of [outer, hole, hole, ...] per separate area."""
+def split_levels(storeys):
+    """Separate the main storeys from those less than SPLIT_LEVEL above or below one.
+
+    Only the main ones search the whole building for walls. The rest are parts of
+    it with their own floor height. Returns (main storeys, [(part, its main storey)]).
+    """
+    main, parts = [], []
+    for storey in sorted(storeys, key=lambda s: -s.covered * s.floor.area):
+        near = [m for m in main if abs(m.floor.z - storey.floor.z) < SPLIT_LEVEL]
+        if near:
+            parts.append((storey, near[0]))
+        else:
+            main.append(storey)
+    return sorted(main, key=lambda s: s.floor.z), parts
+
+
+def trace_floor(
+    points, storey, walls, axis, settings, floor_grid,
+    indoors=None, whole=False, edges=(), slab=None, others=None,
+):
+    """Floor boundaries: a list of [outer, hole, hole, ...] per separate area.
+
+    indoors: plan cells of the rooms that this floor belongs to, or None if unknown.
+    whole: the floor fills those rooms, even where furniture hides it. It does not where
+    there can be stair voids.
+    edges: other lines to put the boundary on, as (start, end), such as walls of the
+    rooms next to it.
+    others: plan cells of rooms next to it with a floor at another height.
+    slab: plan cells known to have a floor for another reason.
+    """
     # Work square to the building, so that straight edges stay straight in the raster.
     c, s = np.cos(axis), np.sin(axis)
     turn = np.array([[c, s], [-s, c]])
     walls = [replace(w, start=turn @ w.start, end=turn @ w.end) for w in walls]
     if storey.room is None:
-        on_floor = np.abs(points[:, 2] - storey.floor.z) < 0.03
+        on_floor = np.abs(points[:, 2] - storey.floor.z) < 0.06
     else:
         # The floor may slope, and may run on outside through an open door.
         on_floor = np.abs(points[:, 2] - storey.floor.z) < 0.5
@@ -191,7 +236,11 @@ def trace_floor(points, storey, walls, axis, settings, floor_grid):
     xy = points[on_floor, :2] @ turn.T
     if storey.floor.area == 0 or not len(xy):
         return []
-    grid = Grid(xy.min(axis=0), xy.max(axis=0), settings.floor_cell)
+    extent = xy
+    if indoors is not None and indoors.any():
+        cells = floor_grid.origin + (np.argwhere(indoors) + 0.5) * floor_grid.cell
+        extent = np.vstack([xy, cells @ turn.T])
+    grid = Grid(extent.min(axis=0), extent.max(axis=0), settings.floor_cell)
 
     # Join rooms under the walls, then close door-sized and furniture gaps.
     # Under furniture the floor is hidden, but something stands there and there
@@ -203,14 +252,21 @@ def trace_floor(points, storey, walls, axis, settings, floor_grid):
         ] @ turn.T
         inside = ((standing >= xy.min(axis=0)) & (standing <= xy.max(axis=0))).all(axis=1)
         covered = ndimage.binary_closing(grid.mask(standing[inside]), iterations=2)
-        if storey.room is None:
-            overhead = points[np.abs(points[:, 2] - storey.ceiling_z) < 0.15, :2] @ turn.T
-            mask |= covered & _solid_mask(overhead, grid, settings)
-        else:
-            ij = np.stack(np.indices(grid.shape), axis=-1)
-            places = (grid.origin + (ij + 0.5) * grid.cell) @ turn
-            inside_room = floor_grid.sample(storey.room, places.reshape(-1, 2))
-            mask |= covered & inside_room.reshape(grid.shape)
+        overhead = points[np.abs(points[:, 2] - storey.ceiling_z) < 0.15, :2] @ turn.T
+        mask |= covered & _solid_mask(overhead, grid, settings)
+    if indoors is not None:
+        places = np.stack(np.indices(grid.shape), axis=-1).reshape(-1, 2)
+        places = (grid.origin + (places + 0.5) * grid.cell) @ turn
+        rooms = floor_grid.sample(indoors, places).reshape(grid.shape)
+        if slab is not None:
+            mask |= floor_grid.sample(slab, places).reshape(grid.shape)
+        mask = rooms if whole else mask & rooms
+        from_room = ndimage.distance_transform_edt(~mask) * grid.cell
+        from_others = np.full(grid.shape, np.inf)
+        if others is not None:
+            beyond = floor_grid.sample(others, places).reshape(grid.shape)
+            if beyond.any():
+                from_others = ndimage.distance_transform_edt(~beyond) * grid.cell
     x, y = np.meshgrid(
         *(grid.origin[k] + (np.arange(grid.shape[k]) + 0.5) * grid.cell for k in range(2)),
         indexing="ij",
@@ -218,11 +274,16 @@ def trace_floor(points, storey, walls, axis, settings, floor_grid):
     for wall in walls:
         along = (x - wall.start[0]) * wall.direction[0] + (y - wall.start[1]) * wall.direction[1]
         across = (x - wall.start[0]) * wall.normal[0] + (y - wall.start[1]) * wall.normal[1]
-        mask |= (
+        under = (
             (along > -wall.thickness / 2)
             & (along < wall.length + wall.thickness / 2)
             & (np.abs(across) <= wall.thickness / 2)
         )
+        if indoors is not None:
+            # Not under the part of a wall that runs on past the rooms.
+            # Two floors meet in the middle of the wall between them.
+            under &= (from_room < 1.42 * wall.thickness + 0.1) & (from_room <= from_others)
+        mask |= under
     pad = int(np.ceil(0.15 / grid.cell))
     mask = ndimage.binary_closing(np.pad(mask, pad), np.ones((3, 3)), iterations=pad)[
         pad:-pad, pad:-pad
@@ -240,6 +301,11 @@ def trace_floor(points, storey, walls, axis, settings, floor_grid):
         for side in (-0.5, 0.5):
             offset = wall.normal @ wall.start + side * wall.thickness
             faces.append((angle, wall.normal, offset))
+    for start, end in edges:
+        start, end = turn @ start, turn @ end
+        along = (end - start) / max(np.hypot(*(end - start)), 1e-9)
+        normal = np.array([-along[1], along[0]])
+        faces.append((np.arctan2(along[1], along[0]) % np.pi, normal, normal @ start))
 
     regions, count = ndimage.label(mask)
     result = []

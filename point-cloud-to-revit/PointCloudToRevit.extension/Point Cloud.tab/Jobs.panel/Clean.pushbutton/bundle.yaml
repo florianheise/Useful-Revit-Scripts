@@ -1,0 +1,2 @@
+title: "Delete\nold jobs"
+tooltip: Deletes the files of earlier Detect runs. Keeps the latest result of each model, which Create uses. Asks first.

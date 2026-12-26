@@ -146,3 +146,39 @@ def test_sunken_garage(levels):
     house = [s for s in result["storeys"] if not s["annex"]]
     assert [len(s["walls"]) for s in house] == [len(syn.WALLS)] * 2
     assert all(w["height"] == pytest.approx(2.7, abs=0.06) for s in house for w in s["walls"])
+
+
+@pytest.mark.parametrize("levels", [None, [-0.13, 0.0]])
+def test_rooms_with_different_floors_and_ceilings(levels):
+    result = detect(syn.stepped_house(np.random.default_rng(6)), levels=levels)
+    low, high = result["storeys"]
+    assert low["annex"] and not high["annex"]
+    assert low["elevation"] == pytest.approx(-0.13, abs=0.01)
+    assert high["elevation"] == pytest.approx(0, abs=0.01)
+
+    # Every wall once, and nothing but the fence besides.
+    certain = [w for s in (low, high) for w in s["walls"] if w["confidence"] >= 0.6]
+    expected = [(0, 0, 12, 0), (0, 8, 12, 8), (0, 0, 0, 8), (12, 0, 12, 8), (5, 0, 5, 8)]
+    for x0, y0, x1, y1 in expected:
+        length = 0
+        for wall in certain:
+            ends = np.array([wall["start"], wall["end"]])
+            across = ends[:, 1] - y0 if y0 == y1 else ends[:, 0] - x0
+            if np.abs(across).max() < 0.05:
+                length += np.hypot(*(ends[1] - ends[0]))
+        assert length == pytest.approx(12 if y0 == y1 else 8, abs=0.5)
+    assert sum(np.hypot(*np.subtract(w["end"], w["start"])) for w in certain) < 50
+
+    # The floors fill their rooms up to the walls, without the terrace or the sofa's shadow.
+    areas = [[polygon_area(np.array(loops[0])) for loops in s["floors"]] for s in (low, high)]
+    assert [len(a) for a in areas] == [1, 1]
+    assert areas[0][0] + areas[1][0] == pytest.approx(12.29 * 8.29, rel=0.02)
+    assert all(len(loops) == 1 for s in (low, high) for loops in s["floors"])
+
+
+def test_two_levels_on_one_floor_give_one_storey():
+    result = detect(syn.building(storeys=1, outside=True), levels=[-0.15, 0.0])
+    (storey,) = result["storeys"]
+    assert storey["elevation"] == 0.0
+    assert len(storey["walls"]) == len(syn.WALLS)
+    assert any("No separate floor" in w for w in result["warnings"])

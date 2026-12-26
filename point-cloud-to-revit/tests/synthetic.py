@@ -189,3 +189,47 @@ def garage(rng, knee=2.9, density=4000):
             parts.append(polygon(rng, [(a, y, low), (b, y, low), (b, y, knee), (a, y, knee)], density))
     points = np.vstack(parts)
     return points[(points[:, 1] < y1 + 0.2) | (points[:, 2] < 0)]
+
+
+def stepped_house(rng, density=2500, noise=0.004):
+    """A 12 x 8 m house whose west room is 130 mm lower and has a higher ceiling.
+
+    A sofa hides the floor along its west wall. A terrace runs along the south side
+    under a pergola, with a fence at its far edge. Everything is one storey.
+    """
+    t, drop = EXTERNAL / 2, 0.13
+    parts = [
+        level_area(rng, 0.9 + t, t, 5 - INTERNAL / 2, 8 - t, -drop, density),
+        level_area(rng, t, t, 5 - INTERNAL / 2, 8 - t, 2.95, density),
+        level_area(rng, 5 + INTERNAL / 2, t, 12 - t, 8 - t, 0, density),
+        level_area(rng, 5 + INTERNAL / 2, t, 12 - t, 8 - t, 2.50, density),
+        level_area(rng, t, t, 0.9 + t, 8 - t, 0.45 - drop, density),
+        rectangle(rng, (0.9 + t, t, -drop), (0, 8 - 2 * t, 0), (0, 0, 0.45), density),
+        level_area(rng, -t, -4, 12 + t, -t, -0.05, density),
+        level_area(rng, -t, -3, 12 + t, -t, 2.3, density),
+        rectangle(rng, (-t, -4, -0.05), (12 + 2 * t, 0, 0), (0, 0, 2.6), density),
+    ]
+    west, east = (-drop, 2.95), (0, 2.50)
+    faces = [
+        ((t, t), (t, 8 - t), west),
+        ((t, t), (5 - INTERNAL / 2, t), west),
+        ((t, 8 - t), (5 - INTERNAL / 2, 8 - t), west),
+        ((5 - INTERNAL / 2, t), (5 - INTERNAL / 2, 8 - t), west),
+        ((5 + INTERNAL / 2, t), (5 + INTERNAL / 2, 8 - t), east),
+        ((5 + INTERNAL / 2, t), (12 - t, t), east),
+        ((5 + INTERNAL / 2, 8 - t), (12 - t, 8 - t), east),
+        ((12 - t, t), (12 - t, 8 - t), east),
+        ((-t, -t), (12 + t, -t), (-0.05, 3.1)),
+        ((-t, 8 + t), (12 + t, 8 + t), (-0.2, 3.1)),
+        ((-t, -t), (-t, 8 + t), (-0.2, 3.1)),
+        ((12 + t, -t), (12 + t, 8 + t), (-0.2, 3.1)),
+    ]
+    for a, b, (low, high) in faces:
+        a, b = np.array([*a, low]), np.array([*b, low])
+        face = rectangle(rng, a, b - a, (0, 0, high - low), density)
+        x, y, z = face.T
+        door = (np.abs(x - 5) < 0.2) & (y > 3) & (y < 4) & (z < 2.1)
+        glass = (np.abs(y) < 0.2) & (x > 7) & (x < 10) & (z < 2.2)
+        parts.append(face[~door & ~glass])
+    points = np.vstack(parts)
+    return points + rng.normal(0, noise, points.shape)

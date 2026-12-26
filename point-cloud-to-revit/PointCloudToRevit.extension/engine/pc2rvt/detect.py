@@ -1,22 +1,29 @@
 """The whole detection: points in, a plain dictionary of building elements out."""
 
-from dataclasses import replace
-
 import numpy as np
+from scipy import ndimage
 
 from .geometry import thin
-from .annexes import find_annexes
+from .annexes import find_annexes, fit_to_rooms, keep_enclosed, other_floors, room_at
 from .levels import (
+    SPLIT_LEVEL,
     find_storeys,
     find_surfaces,
     keep_real_storeys,
     make_grid,
+    split_levels,
     storeys_at_levels,
     trace_floor,
 )
 from .roofs import find_planes, find_roofs
+from .rooms import FLOOR_STEP, Rooms, closed_rooms
 from .settings import Settings
 from .walls import drop_repeats, find_walls, main_axis
+
+
+MIN_ENCLOSURE = 0.55  # share of a room's edge that must have a wall
+
+SMALL_STEP = 0.15  # walls simply reach down to a floor that is less than this lower
 
 
 def detect(points, settings=None, log=lambda message: None, levels=None):
@@ -41,26 +48,73 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     candidates = find_storeys(points, surfaces, grid, settings)
     storeys = keep_real_storeys(candidates, settings)
     planes = find_planes(points, settings)
-    annexes = find_annexes(points, storeys, grid, settings, planes)
     roofs = find_roofs(points, storeys, grid, settings, planes)
     if levels:
         chosen = [level - shift[2] for level in levels]
         storeys = storeys_at_levels(chosen, candidates, points, grid, settings)
-        annexes = find_annexes(points, storeys, grid, settings, planes)
+    storeys, parts = split_levels(storeys)
 
-    walls_of = [find_walls(points, storey, grid, settings, roofs) for storey in storeys]
-    for annex in annexes:
-        # Ground under a deck or carport looks like a room too, but has no walls of
-        # its own, only those of the house beside it.
-        found = find_walls(points, annex, grid, settings, roofs)
-        trial = drop_repeats(storeys + [annex], [list(map(replace, w)) for w in walls_of + [found]])
-        if sum(w.top is None for w in trial[-1]) >= 2:
+    maps = []
+    for storey in reversed(storeys):
+        maps.insert(0, Rooms(points, storey, grid, settings, roofs, above=maps))
+    walls_of = [
+        find_walls(points, storey, rooms, settings, roofs) for storey, rooms in zip(storeys, maps)
+    ]
+    labels = [closed_rooms(rooms, walls)[0] for rooms, walls in zip(maps, walls_of)]
+    closed = [label > 0 for label in labels]
+    mains = list(storeys)
+    if not levels:
+        for main, rooms, label in zip(mains, maps, labels):
+            parts += [(part, main) for part in other_floors(main, rooms, label, settings)]
+    missing = []
+    annexes = []
+    for part, main in parts:
+        k = next(k for k in range(len(mains)) if storeys[k] is main)
+        room = room_at(part, main, maps[k], labels[k], points, grid, settings)
+        if room is not None:
+            annexes.append((room, main))
+        elif levels:
+            missing.append((part.elevation, main.elevation))
+    annexes += [
+        (annex, None)
+        for annex in find_annexes(points, storeys + [a for a, _ in annexes], grid, settings, planes)
+    ]
+    for annex, main in annexes:
+        if main is None:
+            k = min(range(len(mains)), key=lambda k: abs(mains[k].floor.z - annex.floor.z))
+            fit_to_rooms(annex, labels[k])
+    if not levels:
+        annexes.sort(key=lambda item: -item[0].room.sum())
+    for annex, main in annexes:
+        # A sloping floor can be found at several heights.
+        taken = sum(s.room[annex.room].mean() for s in storeys if s.room is not None)
+        if taken > 0.3:
+            continue
+        found = []
+        if main is None or abs(main.elevation - annex.elevation) > SMALL_STEP:
+            # The search from the main floor covers parts of that storey already.
+            rooms = Rooms(points, annex, grid, settings, roofs)
+            found = find_walls(points, annex, rooms, settings, roofs)
+        # Ground under a deck or carport looks like a room too, but walls do not
+        # surround it. It only has those of the house beside it.
+        around = [w for s, ws in zip(storeys, walls_of) if s is not annex for w in ws] + found
+        inside = None if main is None else next(c for s, c in zip(mains, closed) if s is main)
+        if keep_enclosed(annex, inside, around, grid, MIN_ENCLOSURE):
+            found = [w for w in found if max(maps[0].beside(w, annex.room)) > 0.4]
             storeys, walls_of = storeys + [annex], walls_of + [found]
             log("Found a room with its floor at %.2f m" % (annex.floor.z + shift[2]))
-    if any(s.room is not None for s in storeys):
+        elif main is not None and levels:
+            missing.append((annex.elevation, main.elevation))
+    if len(storeys) > len(mains):
         # The flat ceiling of a new room is not a roof after all.
         roofs = find_roofs(points, storeys, grid, settings, planes)
     walls_of = drop_repeats(storeys, walls_of)
+    hand_over(storeys, walls_of, maps)
+    for storey, rooms, inside, walls in zip(mains, maps, closed, walls_of):
+        for wall in walls:
+            # Fences and garden walls do not border a closed room.
+            if tells_indoors(storey, rooms, inside) and max(rooms.beside(wall, inside)) < 0.3:
+                wall.confidence = round(0.6 * wall.confidence, 2)
     order = sorted(range(len(storeys)), key=lambda k: storeys[k].elevation)
     storeys, walls_of = [storeys[k] for k in order], [walls_of[k] for k in order]
     log("%d floor level(s) and %d roof plane(s) found" % (len(storeys), len(roofs)))
@@ -72,18 +126,22 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
         "roofs": [describe(roof, shift) for roof in roofs],
         "warnings": [],
     }
-    if levels and len(storeys) < len(levels):
+    for level, main in missing:
         result["warnings"].append(
-            "%d of the chosen levels had too few points above them." % (len(levels) - len(storeys))
+            "No separate floor was found at the chosen level %.2f m, so its walls are on "
+            "level %.2f m." % (level + shift[2], main + shift[2])
         )
+    if levels:
+        few = len(levels) - len(mains) - len(parts)
+        if few > 0:
+            result["warnings"].append("%d of the chosen levels had too few points above them." % few)
     if not storeys and not roofs:
         result["warnings"].append(
             "No floor was found. Check that the region includes a floor of at least "
             "%.0f m2 and the space above it." % settings.min_level_area
         )
-    for number, (storey, walls) in enumerate(zip(storeys, walls_of), 1):
-        axis = main_axis(walls)
-        floors = trace_floor(points, storey, walls, axis, settings, grid)
+    floors_of = trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
+    for number, (storey, walls, floors) in enumerate(zip(storeys, walls_of, floors_of), 1):
         log("Level %d: %d walls, %d floor area(s)" % (number, len(walls), len(floors)))
         if levels and not storey.floor.area:
             result["warnings"].append(
@@ -127,7 +185,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                         "coverage": round(w.coverage, 2),
                         "confidence": w.confidence,
                         "base": float((storey.elevation if w.base is None else w.base) + shift[2]),
-                        "height": round(wall_height(w, storey, roofs), 3),
+                        "height": round(wall_height(w, storey, roofs, maps), 3),
                         "under_roof": under_roof(w, storey, roofs),
                     }
                     for w in walls
@@ -135,6 +193,88 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             }
         )
     return result
+
+
+def tells_indoors(storey, rooms, closed):
+    """True if walls closed off enough rooms to tell the house from its terraces."""
+    seen = storey.floor.mask & rooms.covered
+    return storey.ceiling_found and (closed & seen).sum() > 0.4 * seen.sum()
+
+
+def trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings):
+    """Floor outlines of every storey, fitted to the walls and to each other."""
+    floors = [None] * len(storeys)
+    # Annexes first, so that the main floor can end where they begin.
+    for k in sorted(range(len(storeys)), key=lambda k: storeys[k].room is None):
+        storey, walls = storeys[k], walls_of[k]
+        near = [
+            j
+            for j in range(len(storeys))
+            if j != k and abs(storeys[j].floor.z - storey.floor.z) < SPLIT_LEVEL
+        ]
+        edges = []
+        for wall in (w for j in near for w in walls_of[j]):
+            for side in (-0.5, 0.5):
+                shift = side * wall.thickness * wall.normal
+                edges.append((wall.start + shift, wall.end + shift))
+        for loop in (loop for j in near for loops in floors[j] or () for loop in loops):
+            edges += list(zip(loop, np.roll(loop, -1, axis=0)))
+
+        indoors, whole, slab = storey.room, storey.room is not None, None
+        if storey.room is None:
+            i = next(i for i, main in enumerate(mains) if main is storey)
+            if i:
+                # The ceiling of the rooms below shows that there is a floor above it.
+                slab = maps[i - 1].ceiling < storey.floor.z - 0.05
+                slab = ndimage.binary_closing(slab, iterations=int(0.3 / grid.cell))
+            if storey.ceiling_found:
+                indoors = maps[i].covered
+                if tells_indoors(storey, maps[i], closed[i]):
+                    indoors, whole = closed[i], i == 0
+                for j in near:
+                    if storeys[j].room is not None:
+                        indoors = indoors & ~storeys[j].room
+        others = np.zeros(grid.shape, bool)
+        for j in near:
+            if storeys[j].room is not None:
+                others |= storeys[j].room
+            else:
+                others |= next(c for main, c in zip(mains, closed) if main is storeys[j])
+        if indoors is not None:
+            others &= ~indoors
+        axis = main_axis(walls)
+        shared = walls + [w for j in near for w in walls_of[j]] if indoors is not None else walls
+        floors[k] = trace_floor(
+            points, storey, shared, axis, settings, grid, indoors, whole, edges, slab, others
+        )
+    return floors
+
+
+def hand_over(storeys, walls_of, maps):
+    """Move walls that stand around an annex, and not the main floor, to the annex."""
+    for annex, own in zip(storeys, walls_of):
+        if annex.room is None:
+            continue
+        for main, rooms, walls in zip(storeys, maps, walls_of):
+            if abs(main.floor.z - annex.floor.z) >= SPLIT_LEVEL:
+                continue
+            level = rooms.covered & (np.abs(rooms.floor - main.floor.z) < FLOOR_STEP / 2)
+            for wall in list(walls):
+                inside = rooms.beside(wall, annex.room)
+                side = int(np.argmax(inside))
+                if (
+                    wall.top is None
+                    and inside[side] > 0.5
+                    and rooms.beside(wall, level & ~annex.room)[1 - side] < 0.4
+                ):
+                    walls[:] = [w for w in walls if w is not wall]
+                    wall.base = None
+                    own.append(wall)
+                elif wall.top is None and inside[side] > (
+                    0.2 if main.elevation - annex.elevation < SMALL_STEP else 0.5
+                ):
+                    base = main.elevation if wall.base is None else wall.base
+                    wall.base = min(base, annex.elevation)
 
 
 def describe(roof, shift):
@@ -173,11 +313,16 @@ def under_roof(wall, storey, roofs):
     return found
 
 
-def wall_height(wall, storey, roofs):
+def wall_height(wall, storey, roofs, maps=()):
     """Up to the ceiling, or to the highest point where it meets a lower roof."""
     base = storey.elevation if wall.base is None else wall.base
     if wall.top is not None:
         return float(wall.top - base)
     tops = [_roof_heights(wall, roofs[k]).max() for k in under_roof(wall, storey, roofs)]
-    top = min(storey.ceiling_z, max(tops)) if tops else storey.ceiling_z
+    ceiling = storey.ceiling_z
+    if storey.room is not None and storey.ceiling_found:
+        # The rooms of an annex can have quite different ceilings.
+        near = min(maps, key=lambda m: abs(m.level - storey.floor.z))
+        ceiling = near.ceiling_beside(wall, storey.room, ceiling)
+    top = min(ceiling, max(tops)) if tops else ceiling
     return float(top - base)
