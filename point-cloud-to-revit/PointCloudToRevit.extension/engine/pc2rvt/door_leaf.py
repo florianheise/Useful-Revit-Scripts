@@ -122,9 +122,11 @@ def open_leaf(p, sides, low, high, head, leaves):
             near = (r > 0.12) & (r < width + 0.40) & (z > 0.15) & (y > 0.04)
             rows = np.floor(z / 0.10).astype(int)
             low_part, above = near & (z < 1.75), near & (z > head + 0.08)
+            beyond = (0.12, width), (head + 0.08, max(z.max(), head + 0.08))
             for turn in np.arange(14.0, 176.0, 2.0):
-                line = np.abs(np.sin(np.radians(angle - turn)) * r) < 0.045
-                line &= np.abs(angle - turn) < 40
+                off = np.sin(np.radians(angle - turn)) * r
+                # Open, the leaf stands on the side of its hinge that the opening is on.
+                line = (off > -0.085) & (off < 0.045) & (np.abs(angle - turn) < 40)
                 reach = line & low_part
                 if reach.sum() < 150:
                     continue
@@ -133,10 +135,19 @@ def open_leaf(p, sides, low, high, head, leaves):
                 columns = seen[:, 2:17].mean(axis=1)
                 first, last = int(0.15 / 0.03), int((width - 0.06) / 0.03)
                 cover = columns[first:last].mean()
-                past = columns[int((width + 0.09) / 0.03) : int((width + 0.30) / 0.03)].mean()
-                over = np.unique(np.floor(r[line & above] / 0.03)).size / max(1, last)
+                if cover <= 0.45:
+                    continue
+                # A wall goes on past the width of the door and above it. One just behind the leaf does not count.
+                lean, foot = np.polyfit(r[reach], off[reach], 1)
+                if not -0.08 < foot < 0.03:
+                    continue  # it does not start at the edge of the opening
+                same = line & (np.abs(off - lean * r - foot) < 0.012)
+                seen[:] = False
+                seen[(r[same & low_part] / 0.03).astype(int), rows[same & low_part]] = True
+                past = seen[int((width + 0.09) / 0.03) : int((width + 0.30) / 0.03), 2:17].mean()
+                over = _raster(r[same & above], z[same & above], *beyond, 0.03, 0.05).mean()
                 score = cover - past - 0.7 * over
-                if cover > 0.45 and score > 0.40 and (best is None or score > best[0]):
+                if score > 0.40 and (best is None or score > best[0]):
                     best = (score, number, hinge, turn, x, y, r, z, low_part)
     if best is None:
         return None
@@ -152,8 +163,8 @@ def _across_leaf(x, y, r, low_part, width, turn):
     for angle in turn + np.arange(-8, 8.01, 0.25):
         a = np.radians(angle)
         off = (y * np.cos(a) - x * np.sin(a))[body]
-        off = off[np.abs(off) < 0.09]
-        counts = np.bincount(np.floor((off + 0.09) / 0.003).astype(int), minlength=61).astype(float)
+        off = off[(off > -0.11) & (off < 0.07)]
+        counts = np.bincount(np.floor((off + 0.11) / 0.003).astype(int), minlength=61).astype(float)
         strength = (counts**2).sum()
         if best is None or strength > best[0]:
             best = (strength, float(angle), np.convolve(counts, np.ones(3), "same"))
