@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from scipy import ndimage
 
+from .curves import distinct, traced_arcs
 from .geometry import Grid, polygon_area, simplify_loop, square_up, trace_loops
 
 SPLIT_LEVEL = 1.0  # floors closer than this belong to one storey
@@ -214,7 +215,7 @@ def split_levels(storeys):
 
 def trace_floor(
     points, storey, walls, axis, settings, floor_grid,
-    indoors=None, whole=False, edges=(), slab=None, others=None,
+    indoors=None, whole=False, edges=(), slab=None, others=None, arcs=(), traced=None,
 ):
     """Floor boundaries: a list of [outer, hole, hole, ...] per separate area.
 
@@ -225,11 +226,13 @@ def trace_floor(
     rooms next to it.
     others: plan cells of rooms next to it with a floor at another height.
     slab: plan cells known to have a floor for another reason.
+    arcs: curved lines to put the boundary on. Others that the trace shows are added to traced.
     """
     # Work square to the building, so that straight edges stay straight in the raster.
     c, s = np.cos(axis), np.sin(axis)
     turn = np.array([[c, s], [-s, c]])
-    walls = [replace(w, start=turn @ w.start, end=turn @ w.end) for w in walls]
+    walls = [w.turned(turn) for w in walls]
+    arcs = distinct([arc.turned(turn) for arc in arcs])
     if storey.room is None:
         on_floor = np.abs(points[:, 2] - storey.floor.z) < 0.06
     else:
@@ -276,8 +279,7 @@ def trace_floor(
         indexing="ij",
     )
     for wall in walls:
-        along = (x - wall.start[0]) * wall.direction[0] + (y - wall.start[1]) * wall.direction[1]
-        across = (x - wall.start[0]) * wall.normal[0] + (y - wall.start[1]) * wall.normal[1]
+        along, across = wall.local(np.stack([x, y], axis=-1))
         under = (
             (along > -wall.thickness / 2)
             & (along < wall.length + wall.thickness / 2)
@@ -300,7 +302,7 @@ def trace_floor(
     mask = ndimage.binary_opening(mask, np.ones((3, 3)), iterations=2)
 
     faces = []
-    for wall in walls:
+    for wall in (w for w in walls if not w.arc):
         angle = np.arctan2(wall.direction[1], wall.direction[0]) % np.pi
         for side in (-0.5, 0.5):
             offset = wall.normal @ wall.start + side * wall.thickness
@@ -319,10 +321,14 @@ def trace_floor(
             continue
         loops = []
         for loop in trace_loops(part):
-            loop = simplify_loop(loop * grid.cell + grid.origin, 0.09)
+            loop = loop * grid.cell + grid.origin
+            bent = distinct(arcs + traced_arcs(loop))
+            if traced is not None:
+                traced += [arc.turned(turn.T) for arc in bent[len(arcs) :]]
+            loop = simplify_loop(loop, 0.09, bent)
             if len(loop) < 3:
                 continue
-            loop = square_up(loop, 0.0, faces)
+            loop = square_up(loop, 0.0, faces, arcs=bent)
             area = polygon_area(loop)
             if abs(area) >= settings.min_floor_opening:
                 loops.append((area, loop @ turn))

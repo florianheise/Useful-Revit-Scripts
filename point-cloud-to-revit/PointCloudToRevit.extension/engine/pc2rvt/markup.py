@@ -20,8 +20,9 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .curves import line_of
 from .job import load_scan
-from .sketch import paint, trace_wall
+from .sketch import paint, parts_of, trace_wall
 
 PATIENCE = 300  # seconds without a sign of the page. Browsers slow down hidden pages.
 LARGEST = 50_000_000  # bytes accepted from the page
@@ -37,6 +38,16 @@ def write(folder, name, data):
     with open(target + ".tmp", "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1, allow_nan=False)
     os.replace(target + ".tmp", target)
+
+
+def bends(wall):
+    """True if the middle of a curved wall makes an arc with its ends."""
+    if len(wall["middle"]) != 2 or math.dist(wall["start"], wall["end"]) < 0.01:
+        return False
+    try:
+        return line_of(wall).radius < 1e5
+    except ValueError:
+        return False
 
 
 def check(edited, original):
@@ -68,6 +79,10 @@ def check(edited, original):
                 outline(loop)
         for wall in storey["walls"]:
             numbers(*wall["start"], *wall["end"], wall["thickness"], wall["base"], wall["height"], wall["confidence"])
+            if wall.get("middle"):
+                numbers(*wall["middle"])
+                if not bends(wall):
+                    raise ValueError("a curved wall has a damaged middle")
             if math.dist(wall["start"], wall["end"]) < 0.01 or wall["thickness"] <= 0 or wall["height"] <= 0:
                 raise ValueError("a wall has no size")
             if not all(k in range(len(edited["roofs"])) for k in wall["under_roof"]):
@@ -152,6 +167,8 @@ class _Handler(BaseHTTPRequestHandler):
                 }
             elif self.path == "/wall":
                 answer = trace_wall(self.server.scan, **json.loads(body))
+            elif self.path == "/stroke":
+                answer = parts_of(**json.loads(body))
             elif self.path == "/paint":
                 answer = paint(**json.loads(body))
             elif self.path == "/save":

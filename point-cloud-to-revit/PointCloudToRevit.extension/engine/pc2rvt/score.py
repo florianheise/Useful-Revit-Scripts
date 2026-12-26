@@ -11,6 +11,7 @@ import sys
 
 import numpy as np
 
+from .curves import line_of
 from .detect import detect
 from .example import read_json
 from .geometry import inside
@@ -30,21 +31,19 @@ def _matched_walls(walls, others):
     """(matched, total) length of the walls that lie along one of the others."""
     matched = total = 0.0
     for wall in walls:
-        a, b = np.array(wall["start"]), np.array(wall["end"])
-        length = np.hypot(*(b - a))
-        direction = (b - a) / max(length, 1e-9)
-        spots = a + np.arange(STEP / 2, max(length, STEP), STEP)[:, None] * direction
+        line = line_of(wall)
+        length = line.length
+        t = np.arange(STEP / 2, max(length, STEP), STEP)
+        spots, heading = line.at(t), line.heading(t)
         hit = np.zeros(len(spots), bool)
         middle = wall["base"] + wall["height"] / 2
         for other in others:
-            c, d = np.array(other["start"]), np.array(other["end"])
-            along = (d - c) / max(np.hypot(*(d - c)), 1e-9)
-            if abs(direction[0] * along[1] - direction[1] * along[0]) > 0.09:
-                continue
             if not other["base"] < middle < other["base"] + other["height"]:
                 continue
-            t, off = (spots - c) @ along, np.abs((spots - c) @ [-along[1], along[0]])
-            hit |= (t > -STEP) & (t < np.hypot(*(d - c)) + STEP) & (off < ASIDE)
+            along_other = line_of(other)
+            t, off = along_other.local(spots)
+            same_way = np.abs(np.sin(heading - along_other.heading(t))) < 0.09
+            hit |= same_way & (t > -STEP) & (t < along_other.length + STEP) & (np.abs(off) < ASIDE)
         matched += hit.mean() * length
         total += length
     return matched, total
@@ -53,10 +52,10 @@ def _matched_walls(walls, others):
 def _openings(result, kind):
     found = []
     for wall in _walls(result):
-        a, b = np.array(wall["start"]), np.array(wall["end"])
+        line = line_of(wall)
         for o in wall["openings"]:
             if o["kind"] == kind:
-                xy = a + o["position"] * (b - a) / np.hypot(*(b - a))
+                xy = line.at(o["position"])
                 found.append([*xy, wall["base"] + o["sill"] + o["height"] / 2])
     return np.array(found).reshape(-1, 3)
 

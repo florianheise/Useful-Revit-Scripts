@@ -71,6 +71,98 @@ def clean_loop(loop, shortest):
     return out if len(out) >= 3 else None
 
 
+FEWEST = 4  # sides in a drawn arc
+
+
+def circle_through(a, b, c):
+    """(x, y, radius) of the circle through three points, or None if they lie on a line."""
+    ux, uy, vx, vy = b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]
+    cross = ux * vy - uy * vx
+    if abs(cross) < 1e-9:
+        return None
+    p, q = ux * ux + uy * uy, vx * vx + vy * vy
+    x, y = (vy * p - uy * q) / (2 * cross), (ux * q - vx * p) / (2 * cross)
+    return a[0] + x, a[1] + y, math.hypot(x, y)
+
+
+def _arc_runs(points):
+    """Runs of corners that draw an arc, as in curves.py of the engine."""
+    n = len(points)
+    if n < FEWEST + 1:
+        return []
+    turns, sizes = [], []
+    for k in range(n):
+        (x0, y0), (x1, y1), (x2, y2) = [points[(k + i) % n][:2] for i in (-1, 0, 1)]
+        ux, uy, vx, vy = x1 - x0, y1 - y0, x2 - x1, y2 - y1
+        turns.append(math.degrees(math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)))
+        sizes.append(math.hypot(vx, vy))
+    gentle = [1 < abs(turn) < 16 for turn in turns]
+
+    def fits(run):
+        if len(run) > n:
+            return False
+        inner = [turns[k] for k in run[1:-1]]
+        if not all([gentle[k] for k in run[1:-1]]) or min(inner) * max(inner) <= 0:
+            return False
+        circle = circle_through(points[run[0]], points[run[len(run) // 2]], points[run[-1]])
+        if circle is None:
+            return False
+        x, y, radius = circle
+        slack = 0.004 + 0.0005 * radius
+        return all([abs(math.hypot(points[k][0] - x, points[k][1] - y) - radius) < slack for k in run])
+
+    start = ([k for k in range(n) if not gentle[k]] + [0])[0]
+    runs, k = [], 0
+    while k + FEWEST <= n:
+        run = [(start + k + i) % n for i in range(FEWEST + 1)]
+        lengths = [sizes[i] for i in run[:-1]]
+        if not fits(run) or max(lengths) > 4 * min(lengths):
+            k += 1
+            continue
+        while k + len(run) <= n and fits(run + [(run[-1] + 1) % n]):
+            run.append((run[-1] + 1) % n)
+        if len(run) == n and all(gentle):
+            return [run + run[:1]]
+        runs.append(run)
+        k += len(run) - 1
+    return runs
+
+
+def outline_parts(points):
+    """An outline as lines and arcs: [(number of the first corner, start, middle, end)].
+
+    middle is None for a line. A run of short sides along a circle becomes one arc.
+    """
+    n = len(points)
+    parts, inside = [], set()
+    for run in _arc_runs(points):
+        half = len(run) // 2
+        # A whole circle, or nearly, is made in two.
+        halves = [run] if len(run) < 28 else [run[: half + 1], run[half:]]
+        for part in halves:
+            first, last = points[part[0]], points[part[-1]]
+            middle = points[part[len(part) // 2]]
+            parts.append((part[0], first, middle, last))
+        inside.update(run[:-1])
+    for k in range(n):
+        if k not in inside:
+            parts.append((k, points[k], None, points[(k + 1) % n]))
+    return sorted(parts, key=lambda part: part[0])
+
+
+def along_wall(wall, distance):
+    """(x, y) at a distance from the start of a straight or curved wall, along its centre line."""
+    (x0, y0), (x1, y1) = wall["start"], wall["end"]
+    if not wall.get("middle"):
+        length = math.hypot(x1 - x0, y1 - y0)
+        return x0 + distance * (x1 - x0) / length, y0 + distance * (y1 - y0) / length
+    xm, ym = wall["middle"]
+    x, y, radius = circle_through((x0, y0), (xm, ym), (x1, y1))
+    left = 1 if (xm - x0) * (y1 - y0) - (ym - y0) * (x1 - x0) > 0 else -1
+    angle = math.atan2(y0 - y, x0 - x) + left * distance / radius
+    return x + radius * math.cos(angle), y + radius * math.sin(angle)
+
+
 def fraction_inside(points, low, high, slack):
     """Share of the points inside a box grown by slack."""
     if not points:
@@ -98,7 +190,10 @@ def slope_edge(outline, downhill, shortest=0.3, cut=0.1):
         points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1] for i in range(n)
     )  # positive when the outline runs anticlockwise
     best = None
+    bent = set(k for run in _arc_runs(points) for k in run[:-1])
     for i in range(n):
+        if i in bent:
+            continue  # a curved eaves would turn the plane into a cone
         a, b = points[i], points[(i + 1) % n]
         length = math.hypot(b[0] - a[0], b[1] - a[1])
         level = length >= shortest and abs(drop(b) - drop(a)) <= 0.02 * length

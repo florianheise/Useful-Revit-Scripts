@@ -7,7 +7,7 @@ from Autodesk.Revit import DB
 from System.Collections.Generic import List
 
 from pc2rvt_addin import FEET
-from pc2rvt_addin.plan import column_outline, size_name
+from pc2rvt_addin.plan import along_wall, column_outline, size_name
 
 PLAIN = "plain"  # cut a rectangular hole instead of placing a family
 WIDTHS = {
@@ -82,18 +82,16 @@ def _activate(doc, symbol):
         doc.Regenerate()
 
 
-def add_opening(doc, wall, level, ends, base, opening, symbol):
+def add_opening(doc, wall, level, line, base, opening, symbol):
     """Cut an opening into a wall, or place a door or window in it.
 
-    ends are the wall's two ends in metres, and base its foot. Returns (element, sized).
+    line is the wall in the result, in metres, and base its foot. Returns (element, sized).
     """
-    (x0, y0), (x1, y1) = ends
-    length = math.hypot(x1 - x0, y1 - y0)
-    dx, dy = (x1 - x0) / length, (y1 - y0) / length
     width, height, sill = opening["width"], opening["height"], base + opening["sill"]
 
     def point(along, z):
-        return DB.XYZ((x0 + along * dx) / FEET, (y0 + along * dy) / FEET, z / FEET)
+        x, y = along_wall(line, along)
+        return DB.XYZ(x / FEET, y / FEET, z / FEET)
 
     if symbol == PLAIN:
         low, high = opening["position"] - width / 2, opening["position"] + width / 2

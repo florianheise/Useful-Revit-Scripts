@@ -6,10 +6,12 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage
 
+from .curves import distinct, on_arc, traced_arcs
 from .geometry import Grid, is_simple, polygon_area, simplify_loop, square_up, trace_loops
 from .levels import SPLIT_LEVEL
 from .rooms import wall_cells
-from .tidy import choose_lines, paint, raster_of, settle, sides, tidy
+from .tidy import choose_lines, paint, raster_of, settle, sides, tidy, without_arcs
+from .walls import straight_pieces, wall_arcs
 
 SAME = 0.06  # heights this close are one ceiling
 MAX_SLOPE = 0.03  # anything steeper is a raked ceiling, which counts as a roof
@@ -19,6 +21,7 @@ MAX_GAP = 0.5  # a larger area without a ceiling is a void, such as over a stair
 DOORWAY = 1.3  # rooms that meet over no more than this have a wall between them
 SLOPED = -1
 LEVEL_WITH = 0.03  # ceilings of one storey this close in height were built level with each other
+BUILT_UP = 0.25  # thicker roofs are framed, with a ceiling below
 VOID = 1.5  # smaller openings are lights, hatches or gaps in the scan
 PRICE = 0.25  # square metres that one metre of edge is worth
 
@@ -28,6 +31,7 @@ class Ceiling:
     loops: list  # the outline, then any holes
     z: float
     seen: float
+    soffit: bool = False  # outside the rooms, see soffits.py
 
 
 def find_ceilings(points, storey, rooms, labels, others, walls, roofs, axis):
@@ -53,7 +57,8 @@ def find_ceilings(points, storey, rooms, labels, others, walls, roofs, axis):
     faces = []
     c, s = np.cos(axis), np.sin(axis)
     turn = np.array([[c, s], [-s, c]])
-    for wall in walls:
+    arcs = [arc.turned(turn) for arc in wall_arcs(walls)]
+    for wall in (w for w in walls if not w.arc):
         angle = (np.arctan2(wall.direction[1], wall.direction[0]) - axis) % np.pi
         for side in (-0.5, 0.5):
             offset = wall.normal @ wall.start + side * wall.thickness
@@ -90,7 +95,7 @@ def find_ceilings(points, storey, rooms, labels, others, walls, roofs, axis):
         share = float(seen[region].mean())
         centres = grid.origin + (np.argwhere(region) + 0.5) * cell
         if share >= MIN_SEEN and not _is_roof(centres, z, roofs):
-            for loops in _outlines(centres, grid, region, turn, faces):
+            for loops in _outlines(centres, grid, region, turn, faces, arcs):
                 found.append(Ceiling(loops, z, round(share, 2)))
     return found
 
@@ -162,13 +167,15 @@ def _regions(height, points, at, cell):
 def _is_roof(centres, z, roofs):
     """True where a roof was already found at this height."""
     for roof in roofs:
+        if roof.scanned_face == "top" and not (roof.thickness and roof.thickness < BUILT_UP):
+            continue  # its lower face was not seen, or a roof this thick has a ceiling of its own
         under = roof.covers(centres)
         if under.mean() > 0.5 and abs(np.median(roof.underside(centres[under])) - z) < 0.15:
             return True
     return False
 
 
-def _outlines(centres, grid, region, turn, faces):
+def _outlines(centres, grid, region, turn, faces, arcs):
     """Outlines of one ceiling, straightened onto the wall faces: [[outer, hole, ...], ...]."""
     # Work square to the building, so that straight edges stay straight in the raster.
     cells = centres @ turn.T
@@ -183,9 +190,11 @@ def _outlines(centres, grid, region, turn, faces):
     for k in range(1, count + 1):
         loops = []
         for loop in trace_loops(labels == k):
-            loop = simplify_loop(loop * square.cell + square.origin, 0.08)
+            loop = loop * square.cell + square.origin
+            bent = distinct(arcs + traced_arcs(loop))
+            loop = simplify_loop(loop, 0.08, bent)
             if len(loop) >= 3:
-                loop = square_up(loop, 0.0, faces)
+                loop = square_up(loop, 0.0, faces, arcs=bent)
                 loops.append((polygon_area(loop), loop @ turn))
         loops.sort(key=lambda item: -item[0])
         if loops and loops[0][0] >= MIN_AREA:
@@ -250,7 +259,11 @@ def tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, groups, axis, plan)
             continue
         heights = _level_heights([(ceiling.z, abs(polygon_area(ceiling.loops[0]))) for _, ceiling in owners])
         shapes = [[[loop @ turn.T for loop in ceiling.loops]] for _, ceiling in owners]
-        walls = [(turn @ w.start, turn @ w.end, w.thickness) for k in group for w in walls_of[k]]
+        curved = [w.turned(turn) for k in group for w in walls_of[k] if w.arc]
+        straight = [
+            (turn @ w.start, turn @ w.end, w.thickness) for k in group for w in walls_of[k] if not w.arc
+        ]
+        walls = straight + [(w.start, w.end, w.thickness) for w in straight_pieces(curved)]
         old, grid = raster_of(shapes, 0.05)
         labels = old.copy()
 
@@ -289,16 +302,24 @@ def tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, groups, axis, plan)
         small = np.isin(holes, np.flatnonzero(size < VOID)) & (labels == 0) & own
         labels = np.where(small, labels[i, j], labels)
 
-        centres = choose_lines([(a, b) for a, b, _ in walls], 0.12, most=50)
+        centres = choose_lines([(a, b) for a, b, _ in straight], 0.12, most=50)
         rough = [side for areas in shapes for area in areas for loop in area for side in sides(loop)]
+        # Edges that curve without a wall show in the raster.
+        arcs = [w.arc for w in curved]
+        faced = arcs + wall_arcs(curved)
+        for number in range(1, len(owners) + 1):
+            for loop in trace_loops(old == number):
+                found = distinct(faced + traced_arcs(loop * grid.cell + grid.origin))[len(faced) :]
+                arcs, faced = arcs + found, faced + found
+        rough = without_arcs(rough, faced)
         lines = choose_lines(rough, 0.3, centres, 0.3, most=80)
         new = [[] for _ in group]
-        tidied = tidy(labels, grid, lines, PRICE, smallest=MIN_AREA)
-        tidied = settle(tidied, [[(a, b) for a, b, _ in walls], rough], 0.35)
+        tidied = tidy(labels, grid, lines, PRICE, smallest=MIN_AREA, arcs=arcs)
+        tidied = settle(tidied, [[(a, b) for a, b, _ in straight], rough], 0.35, arcs)
         for number, areas in enumerate(tidied, 1):
             k, ceiling = owners[number - 1]
             for area in areas:
-                loops = [_to_faces(loop, walls) for loop in area]
+                loops = [_to_faces(loop, straight, curved) for loop in area]
                 loops = [loops[0]] + [hole for hole in loops[1:] if abs(polygon_area(hole)) >= VOID]
                 covered = paint([[loops]], grid) > 0
                 if covered.sum() * grid.cell**2 < MIN_AREA:
@@ -338,14 +359,18 @@ def _band(grid, a, b, reach):
     return (t > -reach) & (t < length + reach) & (np.abs(off) < reach)
 
 
-def _to_faces(loop, walls):
+def _to_faces(loop, walls, curved=()):
     """Move the edges that lie in the middle of a wall to the face of the wall on their side."""
-    lines = []
+    lines, middles = [], [w.arc for w in curved]
     for a, b in sides(loop):
         length = np.hypot(*(b - a))
         along = (b - a) / length
         out = np.array([along[1], -along[0]])
         offset, best = out @ a, 0.25 * length
+        arc = on_arc(a, b, middles, 0.02)
+        if arc:
+            lines.append((out, offset - curved[middles.index(arc)].thickness / 2, True))
+            continue
         found = {}
         for p, q, thickness in walls:
             if abs((q - p) @ out) > 0.05 * np.hypot(*(q - p)):
@@ -361,10 +386,14 @@ def _to_faces(loop, walls):
         for face, shared in found.items():
             if shared > best:
                 offset, best = face, shared
-        lines.append((out, offset))
+        lines.append((out, offset, False))
     corners = []
     for k in range(len(loop)):
-        (n, p), (m, q) = lines[k - 1], lines[k]
+        (n, p, bent), (m, q, too) = lines[k - 1], lines[k]
+        if (bent or too) and abs(n[0] * m[1] - n[1] * m[0]) < 0.35 and n @ m > 0:
+            # Sides of an arc, or an arc that runs on into a straight side.
+            corners.append(loop[k] + ((p - n @ loop[k]) * n + (q - m @ loop[k]) * m) / (1 + n @ m))
+            continue
         if abs(n[0] * m[1] - n[1] * m[0]) < 0.05:
             return loop
         corners.append(np.linalg.solve(np.array([n, m]), [p, q]))

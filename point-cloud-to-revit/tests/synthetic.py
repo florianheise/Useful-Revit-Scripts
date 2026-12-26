@@ -298,3 +298,70 @@ def furnished_house(storeys=1, density=4000, noise=0.004, seed=1):
 
 
 HIDING = [(2.4, 0.0, 0.9, 2.0), (3.5, 1.2, 0.7, 0.6)]  # y, height above floor, width, height
+
+
+BOW = 4.0  # radius of the round end of the curved house
+BOW_EAVES = 0.6
+
+
+def curved_house(density=2500, noise=0.004, seed=1):
+    """A house of 10 x 8 m with a half round end on the east, scanned inside and out.
+
+    Its flat roof stands out 0.6 m all round, over a soffit at 2.55 m. A curved partition
+    of radius 3 m cuts off the southwest corner, with a door in it. The round end has a window.
+    """
+    rng = np.random.default_rng(seed)
+    parts = []
+
+    def bow(radius, low, high, a0=-90, a1=90, centre=(10, 4), holes=()):
+        a0, a1 = np.radians([a0, a1])
+        n = rng.poisson(radius * (a1 - a0) * (high - low) * density)
+        t, z = rng.uniform(a0, a1, n), rng.uniform(low, high, n)
+        for h0, h1, sill, head in holes:
+            keep = ~((t > h0) & (t < h1) & (z > sill) & (z < head))
+            t, z = t[keep], z[keep]
+        parts.append(np.column_stack([centre[0] + radius * np.cos(t), centre[1] + radius * np.sin(t), z]))
+
+    def reveal(angle, r0, r1, low, high, centre):
+        d = np.array([np.cos(angle), np.sin(angle), 0])
+        parts.append(rectangle(rng, np.array([*centre, low]) + r0 * d, (r1 - r0) * d, (0, 0, high - low), density))
+
+    def flat_ring(r0, r1, a0, a1, z, centre):
+        n = rng.poisson((a1 - a0) / 2 * (r1**2 - r0**2) * density)
+        t, r = rng.uniform(a0, a1, n), np.sqrt(rng.uniform(r0**2, r1**2, n))
+        parts.append(np.column_stack([centre[0] + r * np.cos(t), centre[1] + r * np.sin(t), np.full(n, z)]))
+
+    def plate(grow, z, less=None):
+        """The plan of the house, grown, without the plan grown by less."""
+        xy = rng.uniform((-2, -2), (17, 11), (rng.poisson(19 * 13 * density), 2))
+
+        def within(g):
+            box = (xy[:, 0] > -g) & (xy[:, 0] <= 10) & (xy[:, 1] > -g) & (xy[:, 1] < 8 + g)
+            return box | ((xy[:, 0] > 10) & (np.hypot(xy[:, 0] - 10, xy[:, 1] - 4) < 4 + g))
+
+        keep = within(grow) & (~within(less) if less is not None else True)
+        parts.append(np.column_stack([xy[keep], np.full(keep.sum(), z)]))
+
+    window = (np.radians(-15), np.radians(15), 0.9, 2.1)
+    for grow in (0, EXTERNAL):
+        bow(BOW + grow, 0 if not grow else -0.3, HEIGHT if not grow else 2.55, holes=[window])
+        for origin, along in (((0, -grow, 0), (10, 0, 0)), ((0, 8 + grow, 0), (10, 0, 0)), ((-grow, -grow, 0), (0, 8 + 2 * grow, 0))):
+            parts.append(rectangle(rng, origin, along, (0, 0, HEIGHT if not grow else 2.55), density))
+    for angle in window[:2]:
+        reveal(angle, BOW, BOW + EXTERNAL, 0.9, 2.1, (10, 4))
+    for z in (0.9, 2.1):
+        flat_ring(BOW, BOW + EXTERNAL, *window[:2], z, (10, 4))
+    # The partition, 110 mm thick, with a door.
+    door = (np.radians(38), np.radians(38) + 0.82 / 3, 0, 2.04)
+    for radius in (3 - INTERNAL / 2, 3 + INTERNAL / 2):
+        bow(radius, 0, HEIGHT, 0, 90, (0, 0), [door])
+    for angle in door[:2]:
+        reveal(angle, 3 - INTERNAL / 2, 3 + INTERNAL / 2, 0, 2.04, (0, 0))
+    flat_ring(3 - INTERNAL / 2, 3 + INTERNAL / 2, *door[:2], 2.04, (0, 0))
+    plate(0, 0.0)
+    plate(0, HEIGHT)
+    plate(BOW_EAVES + EXTERNAL, 2.55, EXTERNAL)  # soffit
+    plate(BOW_EAVES + EXTERNAL, 3.05)  # roof
+    plate(1.9, -0.3, EXTERNAL)  # ground outside
+    points = np.vstack(parts)
+    return points + rng.normal(0, noise, points.shape)

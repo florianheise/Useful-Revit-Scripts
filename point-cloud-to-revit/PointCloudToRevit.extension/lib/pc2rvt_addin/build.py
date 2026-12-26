@@ -7,7 +7,7 @@ from Autodesk.Revit import DB
 from System.Collections.Generic import List
 
 from pc2rvt_addin import FEET, inserts
-from pc2rvt_addin.plan import clean_loop, nearest, round_size, unused_name, wall_type_name
+from pc2rvt_addin.plan import clean_loop, nearest, outline_parts, round_size, unused_name, wall_type_name
 from pc2rvt_addin.roofs import create_roof, in_transaction, roof_levels
 
 LEVEL_MATCH = 0.05 / FEET  # a level this close to the scanned floor is used as it is
@@ -82,14 +82,21 @@ def _comment(element, text):
         parameter.Set(text)
 
 
+def curve(start, middle, end):
+    """A line, or an arc if there is a point in the middle."""
+    if middle is None:
+        return DB.Line.CreateBound(start, end)
+    return DB.Arc.Create(start, end, middle)
+
+
 def _loop(points, z, shortest):
-    points = clean_loop([(p[0] / FEET, p[1] / FEET) for p in points], shortest)
+    points = clean_loop(points, shortest * FEET)
     if points is None:
         return None
-    corners = [DB.XYZ(x, y, z) for x, y in points]
     loop = DB.CurveLoop()
-    for i, corner in enumerate(corners):
-        loop.Append(DB.Line.CreateBound(corner, corners[(i + 1) % len(corners)]))
+    for _, start, middle, end in outline_parts(points):
+        ends = [p and DB.XYZ(p[0] / FEET, p[1] / FEET, z) for p in (start, middle, end)]
+        loop.Append(curve(*ends))
     return loop
 
 
@@ -150,7 +157,7 @@ def _build_openings(doc, made, chosen, report):
             step.Start()
             try:
                 added, sized = inserts.add_opening(
-                    doc, element, level, (wall["start"], wall["end"]), wall["base"], opening, chosen[kind]
+                    doc, element, level, wall, wall["base"], opening, chosen[kind]
                 )
                 _comment(
                     added,
@@ -216,7 +223,8 @@ def _build_ceilings(doc, storey, ceiling_type, level, number, report):
             )
             _comment(
                 element,
-                "Point cloud: {:.0f} mm above the floor, {:.0f}% seen".format(
+                "Point cloud: {}{:.0f} mm above the floor, {:.0f}% seen".format(
+                    "exterior soffit, " if ceiling.get("soffit") else "",
                     (ceiling["elevation"] - storey["elevation"]) * 1000, ceiling["seen"] * 100
                 ),
             )
@@ -299,12 +307,15 @@ def build(
                     counts["skipped"] += 1
                     continue
                 base = wall["base"] / FEET
-                a, b = [DB.XYZ(p[0] / FEET, p[1] / FEET, base) for p in (wall["start"], wall["end"])]
+                line = [
+                    p and DB.XYZ(p[0] / FEET, p[1] / FEET, base)
+                    for p in (wall["start"], wall.get("middle"), wall["end"])
+                ]
                 try:
                     wall_type = _wall_type(doc, wall["thickness"], wall_types)
                     created = DB.Wall.Create(
                         doc,
-                        DB.Line.CreateBound(a, b),
+                        curve(*line),
                         wall_type.Id,
                         level.Id,
                         wall["height"] / FEET,

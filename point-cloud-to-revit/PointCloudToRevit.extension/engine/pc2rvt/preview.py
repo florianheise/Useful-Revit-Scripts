@@ -9,6 +9,7 @@ import zlib
 import numpy as np
 from scipy.spatial import cKDTree
 
+from .curves import Straight, line_of
 from .geometry import inside
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>Point cloud preview</title>
@@ -102,6 +103,13 @@ def _plan(points, storey):
 HARDLY_SEEN = 0.1  # share of a roof below which it counts as assumed
 
 
+def _strip(line, low, high, half):
+    """Outline of the part of a wall between two distances from its start."""
+    steps = 1 if isinstance(line, Straight) else max(2, int(np.ceil((high - low) / line.radius / 0.1)))
+    t = np.linspace(low, high, steps + 1)
+    return np.vstack([line.at(t, half), line.at(t[::-1], -half)])
+
+
 def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
     if not len(band):
         return ""
@@ -121,12 +129,11 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
             % path
         )
     for number, wall in enumerate(walls, 1):
-        a, b = np.array(wall["start"]), np.array(wall["end"])
-        d = (b - a) / max(np.hypot(*(b - a)), 1e-9)
-        n = np.array([-d[1], d[0]]) * wall["thickness"] / 2
+        line, half = line_of(wall), wall["thickness"] / 2
         c = wall["confidence"]
         colour = "#1c7c54" if c >= 0.75 else "#d98200" if c >= 0.5 else "#c62f2f"
-        label = "Wall %d: %.0f mm%s, confidence %.2f" % (
+        label = "%s %d: %.0f mm%s, confidence %.2f" % (
+            "Curved wall, radius %.2f m," % line.radius if wall.get("middle") else "Wall",
             number,
             wall["thickness"] * 1000,
             "" if wall["thickness_measured"] else " (assumed)",
@@ -135,7 +142,7 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
         parts.append(
             '<polygon points="%s" fill="%s" fill-opacity=".45" stroke="%s" stroke-width=".03"%s><title>%s</title></polygon>'
             % (
-                " ".join(xy(p) for p in (a + n, b + n, b - n, a - n)),
+                " ".join(xy(p) for p in _strip(line, 0, line.length, half)),
                 colour,
                 colour,
                 "" if wall["thickness_measured"] else ' stroke-dasharray=".15 .1"',
@@ -144,8 +151,7 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
         )
         for opening in wall["openings"]:
             door = opening["kind"] == "door"
-            middle, half = a + opening["position"] * d, opening["width"] / 2 * d
-            side = n * 1.0 if wall["thickness"] > 0.1 else n * 0.1 / wall["thickness"]
+            first, last = (opening["position"] + side * opening["width"] / 2 for side in (-1, 1))
             text = "%s in wall %d: %.0f x %.0f mm" % (
                 "Door" if door else "Window",
                 number,
@@ -154,7 +160,7 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
             )
             if not door:
                 text += ", sill at %.0f mm" % (opening["sill"] * 1000)
-            corners = (middle - half + side, middle + half + side, middle + half - side, middle - half - side)
+            corners = _strip(line, first, last, max(half, 0.05))
             parts.append(
                 '<polygon points="%s" fill="%s" stroke="%s" stroke-width=".04"><title>%s</title></polygon>'
                 % (
@@ -187,9 +193,9 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
         path = " ".join("M" + " L".join(xy(p) for p in loop) + " Z" for loop in loops)
         x, y = xy(_label_place(loops)).split(",")
         parts.append(
-            '<path d="%s" fill="#0a8f8f" fill-opacity=".2" fill-rule="evenodd" stroke="#0a6b6b" stroke-width=".04"/>'
+            '<path d="%s" fill="%s" fill-opacity=".2" fill-rule="evenodd" stroke="%s" stroke-width=".04"/>'
             '<text x="%s" y="%s" font-size=".35" text-anchor="middle">%.3f</text>'
-            % (path, x, y, ceiling["elevation"])
+            % (path, *(("#7a3ea8",) * 2 if ceiling.get("soffit") else ("#0a8f8f", "#0a6b6b")), x, y, ceiling["elevation"])
         )
     for number, roof in enumerate(roofs, 1):
         outline = np.array(roof["outline"])
@@ -237,7 +243,7 @@ def _ceiling_section(points, storey):
     ceilings = storey["ceilings"]
     if not ceilings:
         return ""
-    return "<h3>Ceilings, with their elevation in metres</h3>" + _drawing(
+    return "<h3>Ceilings, with their elevation in metres. Purple ones are soffits outside.</h3>" + _drawing(
         _near_ceilings(points, storey), [], storey["walls"], [], ceilings=ceilings
     )
 
@@ -269,7 +275,7 @@ def write_preview(path, points, result):
         slab = storey["slab_thickness"]
         body.append(
             "<h2>%s %d</h2>%s<table><tr><th>Elevation<td>%.3f m<tr><th>Floor to ceiling<td>%.3f m"
-            "<tr><th>Slab thickness<td>%s<tr><th>Walls<td>%d<tr><th>Doors<td>%d<tr><th>Windows<td>%d<tr><th>Columns<td>%d<tr><th>Floor areas<td>%d<tr><th>Ceilings<td>%d</table>%s"
+            "<tr><th>Slab thickness<td>%s<tr><th>Walls<td>%d<tr><th>Doors<td>%d<tr><th>Windows<td>%d<tr><th>Columns<td>%d<tr><th>Floor areas<td>%d<tr><th>Ceilings<td>%d<tr><th>Soffits<td>%d</table>%s"
             % (
                 "Room off the main level," if storey["annex"] else "Level",
                 number,
@@ -284,7 +290,8 @@ def write_preview(path, points, result):
                 ),
                 len(storey["columns"]),
                 len(storey["floors"]),
-                len(storey["ceilings"]),
+                sum(not c.get("soffit") for c in storey["ceilings"]),
+                sum(bool(c.get("soffit")) for c in storey["ceilings"]),
                 _ceiling_section(points, storey),
             )
         )

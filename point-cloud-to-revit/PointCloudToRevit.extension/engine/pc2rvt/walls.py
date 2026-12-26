@@ -1,10 +1,13 @@
-"""Finds straight walls between a floor and the ceiling above it.
+"""Finds straight and curved walls between a floor and the ceiling above it.
 
 1. Find flat upright patches and join them into straight wall faces.
 2. Keep the parts of each face that are as tall as a wall in that place.
 3. Pair opposite faces with an unscanned gap between them. That gap is the
    inside of a wall. A face with no partner becomes a one-sided wall.
 4. Tidy up: join pieces, align to the building axes and close corners.
+
+A curved wall is found first, by the circle that its patches lie on. The scan is then
+unrolled along that circle, which makes the wall straight, and the steps above do the rest.
 """
 
 from dataclasses import dataclass, field, replace
@@ -15,6 +18,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from .curves import FULLEST, Arc, Straight, arc_through, fit_circle
 from .geometry import Grid, angle_between, thin
 from .roofs import _normals
 
@@ -22,6 +26,9 @@ from .roofs import _normals
 PATCH_CELL = 0.05  # spacing of the points used to find flat patches
 COLUMN = 0.05  # width of the strips in which the height of a face is measured
 SHEET_THICKNESS = 0.10  # assumed where both sides are open but only one face was found
+CURVED = 0.8  # least length of a curved face
+MIN_SWEEP = np.radians(15)
+UNROLLED = 0.8  # width of the strip on each side of an arc in which its wall is looked for
 SHEET_LENGTH = 1.5  # shorter ones must meet a longer face, or are doors and cupboards
 
 
@@ -37,22 +44,69 @@ class Wall:
     top: float | None = None  # set when it stops at the foot of the wall above
     openings: list = field(default_factory=list)
 
+    arc: Arc | None = None  # the centre line of a curved wall, from start to end
+
     @property
     def is_sheet(self):
         return not self.two_sided and self.thickness == SHEET_THICKNESS
 
     @property
+    def line(self):
+        return self.arc or Straight(self.start, self.end)
+
+    @property
     def length(self):
-        return float(np.hypot(*(self.end - self.start)))
+        return self.line.length
 
     @property
     def direction(self):
-        return (self.end - self.start) / max(self.length, 1e-9)
+        """Of the line between its ends."""
+        return Straight(self.start, self.end).direction
 
     @property
     def normal(self):
-        d = self.direction
-        return np.array([-d[1], d[0]])
+        return Straight(self.start, self.end).normal
+
+    def at(self, along, across=0.0):
+        """Plan positions at distances along the wall from its start, and across it to its left."""
+        return self.line.at(along, across)
+
+    def local(self, xy):
+        """(along, across) of plan positions."""
+        return self.line.local(xy)
+
+    def heading(self, along):
+        """Direction of the wall, in radians, at distances along it."""
+        return self.line.heading(along)
+
+    def part(self, low, high):
+        """The same wall between two distances from its start, which may lie past its ends."""
+        if self.arc:
+            arc = self.arc.part(low, high)
+            return replace(self, start=arc.start, end=arc.end, arc=arc)
+        return replace(self, start=self.at(low), end=self.at(high))
+
+    def turned(self, turn):
+        return replace(
+            self, start=turn @ self.start, end=turn @ self.end, arc=self.arc and self.arc.turned(turn)
+        )
+
+    def pieces(self):
+        """The wall itself, or short straight walls along a curved one."""
+        if not self.arc:
+            return [self]
+        corners = self.arc.points()
+        return [replace(self, start=a, end=b, arc=None) for a, b in zip(corners, corners[1:])]
+
+
+def wall_arcs(walls, sides=(-0.5, 0.5)):
+    """Arcs along the faces of the curved walls, or at other shares of their thickness."""
+    arcs = [w.arc.beside(side * w.thickness) for w in walls if w.arc for side in sides]
+    return [arc for arc in arcs if arc]
+
+
+def straight_pieces(walls):
+    return [piece for wall in walls for piece in wall.pieces()]
 
 
 @dataclass
@@ -96,8 +150,17 @@ class Evidence:
             under[under] = roof.covers(band[under, :2])
             top[under] = limit[under]
         keep = band[:, 2] < top
-        self.points, self.low = band[keep], low
-        self.tops = [top[keep], np.minimum(top, lower)[keep]]
+        self._set(band[keep], low, [top[keep], np.minimum(top, lower)[keep]], settings)
+
+    def taken(self, near, xy, settings):
+        """The evidence of some of the points, moved to other places on plan."""
+        new = object.__new__(Evidence)
+        points = np.column_stack([xy, self.points[near, 2]])
+        new._set(points, self.low, [top[near] for top in self.tops], settings)
+        return new
+
+    def _set(self, points, low, tops, settings):
+        self.points, self.low, self.tops = points, low, tops
         self.empty = len(self.points) == 0
         if self.empty:
             return
@@ -164,8 +227,8 @@ class Evidence:
         return (cover >= settings.min_vertical_coverage) & reaches_top & occupied.any(axis=1)
 
 
-def find_faces(evidence, rooms, settings):
-    """Straight wall faces, from patches of points that lie on vertical planes."""
+def upright_patches(evidence, settings):
+    """(points, their normals, [numbers of the points of each patch]) for smooth upright patches."""
     cell = max(PATCH_CELL, settings.spacing)
     pts = thin(evidence.points, cell)
     n = len(pts)
@@ -191,11 +254,18 @@ def find_faces(evidence, rooms, settings):
     graph = coo_matrix((np.ones(good.sum()), (a[good], b[good])), shape=(n, n))
     _, label = connected_components(graph, directed=False)
 
-    faces = []
     order = np.argsort(label, kind="stable")
-    for members in np.split(order, np.flatnonzero(np.diff(label[order])) + 1):
-        if len(members) >= 12:
-            faces += _fit(pts[members, :2], np.ones(len(members)), 0.7 * cell)
+    patches = np.split(order, np.flatnonzero(np.diff(label[order])) + 1)
+    return pts, normal, [members for members in patches if len(members) >= 12]
+
+
+def find_faces(evidence, rooms, settings, patches=None):
+    """Straight wall faces, from patches of points that lie on vertical planes."""
+    cell = max(PATCH_CELL, settings.spacing)
+    pts, _, patches = patches or upright_patches(evidence, settings)
+    faces = []
+    for members in patches:
+        faces += _fit(pts[members, :2], np.ones(len(members)), 0.7 * cell)
     faces = [f for f in faces if f.length >= 0.15]
     faces = _merge_faces(faces, evidence, settings, small=0.4)
     # Now test the height, on every point near the line and not only on the patches.
@@ -368,7 +438,9 @@ def pair_faces(faces, rooms, settings):
                     continue
                 t = np.arange(s0, s1, 0.05)
                 centre = a.origin + t[:, None] * a.direction + gap / 2 * a.normal
-                if thickness > 0.15 and rooms.grid.sample(rooms.open, centre).mean() > 0.3:
+                # A roof over the wall is no sign of open space, unless something lies below it.
+                open_space = rooms.grid.sample(rooms.open & rooms.filled, centre)
+                if thickness > 0.15 and open_space.mean() > 0.3:
                     continue
                 free[i] = _subtract(free[i], s0, s1)
                 free[j] = _subtract(free[j], *to_b(s0, s1))
@@ -473,6 +545,174 @@ def merge_walls(walls):
     return walls
 
 
+def find_curved(evidence, rooms, settings, patches):
+    """Curved walls, and the patches without the points that lie on them."""
+    pts, normal, members_of = patches
+    cell = max(PATCH_CELL, settings.spacing)
+    arcs = []
+    for members in members_of:
+        arcs += _arcs_of(pts[members, :2], normal[members, :2], cell)
+    walls = []
+    for arc in sorted(arcs, key=lambda a: -a.length):
+        spots = arc.at(np.linspace(0, arc.length, 21))
+        if any(_beside(wall, spots, wall.thickness / 2 + 0.06).mean() > 0.6 for wall in walls):
+            continue
+        walls += _unrolled_walls(arc, evidence, rooms, settings)
+    if not walls:
+        return [], patches
+    free = np.ones(len(pts), bool)
+    for wall in walls:
+        free &= ~_beside(wall, pts[:, :2], wall.thickness / 2 + 0.05)
+    left = [members[free[members]] for members in members_of]
+    return walls, (pts, normal, [members for members in left if len(members) >= 12])
+
+
+def _beside(wall, xy, reach, past=0.0):
+    along, across = wall.local(xy)
+    return (np.abs(across) < reach) & (along > -past) & (along < wall.length + past)
+
+
+def _arcs_of(xy, normal, cell):
+    """Arcs that much of a smooth patch lies on, where a straight line or two do not do."""
+    rng = np.random.default_rng(0)
+    close = 0.5 * cell
+    normal = normal / np.maximum(np.hypot(*normal.T), 1e-9)[:, None]
+    found = []
+    for _ in range(4):
+        if len(xy) < 40 or np.ptp(xy, axis=0).max() < 0.5 or _on_line(xy, close):
+            break
+        # Try circles through three points, on a part of the points if there are many.
+        few = rng.permutation(len(xy))[:1200]
+        p, n = xy[few], normal[few]
+        picks = p[rng.integers(0, len(p), (200, 3))]
+        u, v = picks[:, 1] - picks[:, 0], picks[:, 2] - picks[:, 0]
+        cross = u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+        fair = np.abs(cross) > 0.02
+        if not fair.any():
+            break
+        u, v, cross, picks = u[fair], v[fair], cross[fair], picks[fair]
+        a, b = (u**2).sum(axis=1), (v**2).sum(axis=1)
+        off = np.column_stack([v[:, 1] * a - u[:, 1] * b, u[:, 0] * b - v[:, 0] * a]) / (2 * cross[:, None])
+        centre, radius = picks[:, 0] + off, np.hypot(*off.T)
+        fair = (radius > 0.4) & (radius < 60)
+        if not fair.any():
+            break
+        centre, radius = centre[fair], radius[fair]
+        away = p[None] - centre[:, None]
+        far = np.hypot(away[..., 0], away[..., 1])
+        # The faces of a curved wall point at its centre.
+        facing = np.abs((away * n[None]).sum(axis=2)) > np.cos(np.radians(9)) * far
+        votes = ((np.abs(far - radius[:, None]) < close) & facing).sum(axis=1)
+        k = int(votes.argmax())
+        circle, on = (centre[k], radius[k]), None
+        for _ in range(3):
+            away = xy - circle[0]
+            far = np.hypot(*away.T)
+            on = np.abs(far - circle[1]) < close
+            on &= np.abs((away * normal).sum(axis=1)) > np.cos(np.radians(9)) * far
+            on = _longest_run(xy, on, circle, 0.35)
+            better = fit_circle(xy[on]) if on.sum() >= 30 else None
+            if better is None:
+                break
+            circle = better
+        if on is None or on.sum() < 30 or not 0.4 <= circle[1] <= 60:
+            break
+        angle = np.arctan2(*(xy[on] - circle[0]).T[::-1])
+        middle = np.angle(np.exp(1j * angle).sum())
+        order = np.argsort((angle - middle + np.pi) % (2 * np.pi))
+        arc = arc_through(xy[on][order], circle)
+        if arc is None or arc.length < CURVED or arc.sweep < MIN_SWEEP or _on_line(xy[on], close):
+            break
+        # A corner that the scan rounds off is two lines rather than an arc.
+        cut = np.array_split(xy[on][order], 2)
+        rough = np.abs(np.hypot(*(xy[on] - circle[0]).T) - circle[1]).mean()
+        if np.mean([_off_line(part) for part in cut]) < 1.3 * rough + 0.002:
+            break
+        found.append(arc)
+        xy, normal = xy[~on], normal[~on]
+    return found
+
+
+def _off_line(xy):
+    """Mean distance of points from the line that fits them best."""
+    off = xy - xy.mean(axis=0)
+    _, vectors = np.linalg.eigh(off.T @ off)
+    return float(np.abs(off @ vectors[:, 0]).mean())
+
+
+def _on_line(xy, close):
+    off = xy - xy.mean(axis=0)
+    _, vectors = np.linalg.eigh(off.T @ off)
+    return np.percentile(np.abs(off @ vectors[:, 0]), 95) < close
+
+
+def _longest_run(xy, on, circle, gap):
+    """Of the points on a circle, those in the longest stretch without a gap."""
+    places = np.flatnonzero(on)
+    if len(places) < 3:
+        return on
+    angle = np.arctan2(*(xy[places] - circle[0]).T[::-1])
+    order = np.argsort(angle)
+    step = np.diff(angle[order], append=angle[order[0]] + 2 * np.pi) * circle[1]
+    breaks = np.flatnonzero(step > gap)
+    result = np.zeros(len(xy), bool)
+    if len(breaks) < 1:
+        result[places] = True
+        return result
+    order = np.roll(order, -(breaks[0] + 1))
+    ends = np.concatenate([[0], np.sort((breaks - breaks[0] - 1) % len(order)) + 1])
+    best = max(zip(ends, ends[1:]), key=lambda e: e[1] - e[0])
+    result[places[order[best[0] : best[1]]]] = True
+    return result
+
+
+class _Unrolled:
+    """Stands in for the grid of the rooms, for positions along and across an arc."""
+
+    def __init__(self, arc, rooms):
+        self.arc, self.whole = arc, rooms.grid
+        self.grid, self.filled, self.open = self, rooms.filled, rooms.open
+
+    def sample(self, raster, xy):
+        return self.whole.sample(raster, self.arc.at(xy[:, 0], xy[:, 1]))
+
+
+def _unrolled_walls(arc, evidence, rooms, settings):
+    """The walls along an arc that lies on one of their faces, both faces and past its ends."""
+    along, across = arc.local(evidence.points[:, :2])
+    if arc.radius < UNROLLED + 0.1:
+        near = np.abs(across) < arc.radius - 0.1
+    else:
+        near = np.abs(across) < UNROLLED
+    flat = evidence.taken(near, np.column_stack([along[near], across[near]]), settings)
+    if flat.empty:
+        return []
+    shape = _Unrolled(arc, rooms)
+    faces = [f for f in find_faces(flat, shape, settings) if abs(f.direction[1]) < 0.05]
+    walls = [
+        w
+        for w in merge_walls(pair_faces(faces, shape, settings))
+        if min(abs(abs(w.start[1] + w.end[1]) / 2 - w.thickness / 2), 9) < 0.06 and w.length >= CURVED
+    ]
+    kept = []
+    # A second skin close behind is no other wall.
+    for w in sorted(walls, key=lambda w: (not w.two_sided, -w.length)):
+        low, high = sorted((w.start[0], w.end[0]))
+        if any(min(high, b) - max(low, a) > 0.3 * (high - low) for a, b, _ in kept):
+            continue
+        kept.append((low, high, w))
+    found = []
+    for low, high, w in kept:
+        across = (w.start[1] + w.end[1]) / 2
+        if arc.radius - arc.left * across < 0.3 or (high - low) / arc.radius < MIN_SWEEP:
+            continue
+        count = int(np.ceil((high - low) / arc.radius / FULLEST))
+        for k in range(count):
+            piece = arc.part(low + (high - low) * k / count, low + (high - low) * (k + 1) / count, across)
+            found.append(Wall(piece.start, piece.end, w.thickness, w.two_sided, arc=piece))
+    return found
+
+
 def drop_overlaps(walls):
     """Remove short pieces lying inside a longer wall.
 
@@ -495,6 +735,9 @@ def drop_overlaps(walls):
 
 def covers(other, wall, reach):
     """True if `wall` runs along `other`, within reach, for most of its length."""
+    if wall.arc or other.arc:
+        spots = wall.at(np.linspace(0, wall.length, 21))
+        return bool(_beside(other, spots, reach, 0.05).mean() > 0.7)
     offset = np.array([wall.start, wall.end]) - other.start
     along = np.sort(offset @ other.direction)
     shared = min(along[1], other.length) - max(along[0], 0.0)
@@ -544,6 +787,8 @@ def _share_height(a, b):
 
 def _without(wall, other, reach):
     """Cut off the end of `wall` that runs along `other`. None if little is left."""
+    if wall.arc or other.arc:
+        return wall
     offset = np.array([other.start, other.end]) - wall.start
     if (
         abs(wall.direction @ other.normal) > np.sin(np.radians(5))
@@ -562,7 +807,8 @@ def _without(wall, other, reach):
 
 
 def main_axis(walls):
-    """Direction shared by most of the wall length, modulo 90 degrees."""
+    """Direction shared by most of the length of the straight walls, modulo 90 degrees."""
+    walls = [w for w in walls if not w.arc]
     if not walls:
         return 0.0
     angle = np.array([np.arctan2(*w.direction[::-1]) for w in walls])
@@ -616,6 +862,69 @@ def close_corners(walls):
         setattr(wall, end, point)
 
 
+def join_curved(curved, walls):
+    """Let curved walls and the straight walls they meet, or run on into, end in one point."""
+    for wall in curved:
+        for tip in ("start", "end"):
+            arc, best = wall.arc, None
+            reach = 0.35 + wall.thickness
+            for other in walls:
+                # Where the circle meets the line of the other wall.
+                off = arc.centre - other.start
+                foot, gap = off @ other.direction, off @ other.normal
+                half = np.sqrt(max(arc.radius**2 - gap**2, 0))
+                if abs(gap) > arc.radius + 0.05:
+                    continue
+                for t in (foot - half, foot + half):
+                    point = other.start + t * other.direction
+                    along = float(arc.local(point)[0])
+                    away = -along if tip == "start" else along - arc.length
+                    past = max(-t, t - other.length)
+                    # A smooth transition can be found some way along either wall.
+                    smooth = half < 0.35 * arc.radius
+                    if abs(away) < reach * (2 if smooth else 1) and past < reach * (2 if smooth else 1):
+                        if smooth:
+                            t = float(np.clip(foot, foot - half, foot + half))
+                            point = other.start + t * other.direction
+                        if best is None or abs(away) < best[0]:
+                            best = abs(away), point, other, t, smooth
+            if best is None:
+                continue
+            _, point, other, t, smooth = best
+            along = float(arc.local(point)[0])
+            low, high = (along, arc.length) if tip == "start" else (0.0, along)
+            if high - low < 0.3:
+                continue
+            # Through the point itself, which can be a few millimetres off the circle.
+            middle = arc.at((low + high) / 2)
+            try:
+                wall.arc = Arc(point, middle, wall.end) if tip == "start" else Arc(wall.start, middle, point)
+            except ValueError:
+                continue
+            setattr(wall, tip, point)
+            # The other wall ends here as well, unless it runs on.
+            if smooth or min(abs(t), abs(t - other.length)) < reach:
+                if abs(t) < abs(t - other.length):
+                    if other.length - t > 0.2:
+                        other.start = point
+                elif t > 0.2:
+                    other.end = point
+        for other in curved:
+            # Halves of a tower share their ends already. Others that nearly touch are joined.
+            if other is wall:
+                continue
+            for tip in ("start", "end"):
+                for tap in ("start", "end"):
+                    a, b = getattr(wall, tip), getattr(other, tap)
+                    if 1e-6 < np.hypot(*(a - b)) < 0.25:
+                        middle = other.arc.middle
+                        setattr(other, tap, a.copy())
+                        try:
+                            other.arc = Arc(other.start, middle, other.end)
+                        except ValueError:
+                            setattr(other, tap, b)
+
+
 def score(walls, evidence):
     """Fill in coverage (share of the length with points) and confidence, 0 to 1."""
     cell = evidence.grid.cell
@@ -624,12 +933,10 @@ def score(walls, evidence):
         best = np.zeros(len(t), bool)
         for side in (-0.5, 0.5):
             for shift in (-1, 0, 1):
-                line = (
-                    wall.start
-                    + t[:, None] * wall.direction
-                    + (side * wall.thickness + shift * cell) * wall.normal
-                )
-                best |= evidence.grid.sample(evidence.tall, line)
+                line = wall.at(t, side * wall.thickness + shift * cell)
+                # The height of a curved wall was tested before it was unrolled.
+                raster = evidence.any_mask if wall.arc else evidence.tall
+                best |= evidence.grid.sample(raster, line)
         wall.coverage = float(best.mean()) if len(t) else 0.0
         certainty = 1.0 if wall.two_sided else 0.7
         size = min(1.0, 0.6 + 0.2 * wall.length)
@@ -640,11 +947,17 @@ def find_walls(points, storey, rooms, settings, roofs=()):
     evidence = Evidence(points, storey, rooms, settings, roofs)
     if evidence.empty:
         return []
-    faces = find_faces(evidence, rooms, settings)
+    curved, patches = find_curved(evidence, rooms, settings, upright_patches(evidence, settings))
+    faces = find_faces(evidence, rooms, settings, patches)
     walls = merge_walls(pair_faces(faces, rooms, settings))
     align(walls, main_axis(walls))
-    walls = drop_overlaps(merge_walls(walls))
+    walls = merge_walls(walls)
+    # Pieces of a straight wall that touch a curved one stay.
+    walls = [w for w in walls if not any(covers(c, w, c.thickness / 2 + 0.08) for c in curved)]
+    walls = drop_overlaps(walls)
     close_corners(walls)
+    join_curved(curved, walls)
+    walls += curved
     walls = [w for w in walls if w.length >= settings.min_wall_length]
     if rooms.fenced:
         # A wall of the building has something overhead on one side. A fence does not.

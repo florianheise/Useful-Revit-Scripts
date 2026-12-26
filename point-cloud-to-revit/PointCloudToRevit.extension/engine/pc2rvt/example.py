@@ -109,7 +109,8 @@ def from_model(model, points, detected):
     for ceiling in model["ceilings"]:
         loops = sorted(ceiling["outline"], key=lambda loop: -abs(polygon_area(loop)))
         if loops and _inside([[*p, ceiling["elevation"]] for p in loops[0]], low, high):
-            item = {"outline": loops, "elevation": ceiling["elevation"], "seen": 1.0}
+            item = {"outline": loops, "elevation": ceiling["elevation"], "seen": 1.0,
+                    "soffit": ceiling.get("soffit", False)}
             parts.append((storey_of(ceiling, ceiling["elevation"]), "ceilings", item))
     for column in model["columns"]:
         z = column["base"] + column["height"] / 2

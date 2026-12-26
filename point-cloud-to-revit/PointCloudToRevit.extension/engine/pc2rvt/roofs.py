@@ -12,8 +12,9 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull, cKDTree
 
+from .curves import traced_arcs
 from .geometry import Grid, inside, polygon_area, thin, trace_loops
-from .tidy import choose_lines, rough_sides, tidy
+from .tidy import choose_lines, rough_sides, tidy, without_arcs
 
 
 @dataclass
@@ -359,9 +360,10 @@ def _outlines(points, plane, meets, settings, axis=None):
         if part.sum() * grid.cell**2 < settings.min_roof_area:
             continue
         loop = max(trace_loops(part), key=polygon_area) * grid.cell + grid.origin
-        lined = choose_lines(rough_sides(loop, 0.25), 0.5, lines)
+        arcs = traced_arcs(loop, noise=0.03, shortest=1.8)
+        lined = choose_lines(without_arcs(rough_sides(loop, 0.25), arcs, 0.3), 0.5, lines)
         # Gaps in the scan are likelier than a roof with a ragged edge.
-        (areas,) = tidy(part.astype(int), grid, lined, 0.6, 0.6, settings.min_roof_area)
+        (areas,) = tidy(part.astype(int), grid, lined, 0.6, 0.6, settings.min_roof_area, arcs)
         result += [area[0] @ turn for area in areas]
     return result
 

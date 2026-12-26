@@ -6,7 +6,7 @@ The shadow of a cupboard or a picture leaves a gap in the face too, but nothing
 is ever scanned inside the wall there.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy import ndimage
@@ -55,7 +55,9 @@ def add_openings(points, walls, foot_of):
             kept.append(opening)
         start = min([0.0] + [o.low - 0.02 for o in kept if o.low < 0])
         end = max([wall.length] + [o.high + 0.02 for o in kept if o.high > wall.length])
-        wall.start, wall.end = wall.start + start * wall.direction, wall.start + end * wall.direction
+        if start < 0 or end > wall.length:
+            longer = wall.part(start, end)
+            wall.start, wall.end, wall.arc = longer.start, longer.end, longer.arc
         for opening in kept:
             opening.low, opening.high = opening.low - start, opening.high - start
         wall.openings = kept
@@ -63,6 +65,12 @@ def add_openings(points, walls, foot_of):
 
 def _runs_along(other, wall, low, high):
     """True if another wall already fills most of this stretch of the wall's line."""
+    if wall.arc or other.arc:
+        if other is wall:
+            return False
+        along, across = other.local(wall.at(np.linspace(low, high, 9)))
+        on = (np.abs(across) < 0.15) & (along > 0) & (along < other.length)
+        return bool(on.mean() > 0.5)
     if other is wall or abs(other.direction @ wall.normal) > 0.1:
         return False
     offset = np.array([other.start, other.end]) - wall.start
@@ -73,6 +81,13 @@ def _runs_along(other, wall, low, high):
 
 def find_openings(points, wall, base, height):
     """Openings of one wall, whose foot is at height `base`."""
+    if wall.arc:
+        # Unroll the scan along the wall, and look at it as at a straight one.
+        along, across = wall.local(points[:, :2])
+        near = (np.abs(across) < wall.thickness / 2 + 0.2) & (np.abs(across) < 0.9 * wall.arc.radius)
+        points = np.column_stack([along[near], across[near], points[near, 2]])
+        flat = replace(wall, start=np.zeros(2), end=np.array([wall.length, 0.0]), arc=None)
+        return find_openings(points, flat, base, height)
     margin = BEYOND * CELL + wall.thickness
     corners = np.array([wall.start, wall.end])
     box = (points[:, :2] > corners.min(axis=0) - margin) & (points[:, :2] < corners.max(axis=0) + margin)

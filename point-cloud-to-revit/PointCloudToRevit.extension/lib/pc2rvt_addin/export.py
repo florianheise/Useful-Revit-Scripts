@@ -4,6 +4,8 @@ Lengths are in metres. The engine sorts out what lies inside the scan, see examp
 """
 from __future__ import division
 
+import math
+
 from Autodesk.Revit import DB
 
 from pc2rvt_addin import FEET
@@ -31,17 +33,32 @@ def _value(element, keys):
     return None
 
 
-def _along(start, direction, p):
+def _along(line, p):
+    """Distance of a point from the start of a line or arc, measured along it."""
+    start = line.GetEndPoint(0)
+    if isinstance(line, DB.Arc):
+        near = line.Project(DB.XYZ(p.X, p.Y, start.Z))
+        return line.ComputeNormalizedParameter(near.Parameter) * line.Length
+    direction = (line.GetEndPoint(1) - start).Normalize()
     return (p.X - start.X) * direction.X + (p.Y - start.Y) * direction.Y
 
 
-def _opening(doc, insert, start, direction, base):
+def _corners_along(curve):
+    """Points from the start of a curve to just before its end. An arc gets the short
+    sides that the engine draws arcs with."""
+    if isinstance(curve, DB.Arc):
+        count = max(4, int(math.ceil(math.degrees(curve.Length / curve.Radius) / 7.5 - 1e-6)))
+        return [curve.Evaluate(float(k) / count, True) for k in range(count)]
+    return list(curve.Tessellate())[:-1]
+
+
+def _opening(doc, insert, line, base):
     """An insert as an opening of its wall, or None if it is something else."""
     if isinstance(insert, DB.Opening):
         if not insert.IsRectBoundary:
             return None
         a, b = insert.BoundaryRect
-        ends = sorted(_along(start, direction, p) * FEET for p in (a, b))
+        ends = sorted(_along(line, p) * FEET for p in (a, b))
         sill = min(a.Z, b.Z) * FEET - base
         return {
             "kind": "door" if sill < DOOR_SILL else "window",
@@ -69,7 +86,7 @@ def _opening(doc, insert, start, direction, base):
         z = place.Z
     return {
         "kind": kind,
-        "position": _along(start, direction, place) * FEET,
+        "position": _along(line, place) * FEET,
         "width": width,
         "sill": z * FEET - base,
         "height": height,
@@ -80,15 +97,15 @@ def _wall(doc, wall):
     line = wall.Location.Curve
     box = wall.get_BoundingBox(None)
     start, end = line.GetEndPoint(0), line.GetEndPoint(1)
-    direction = (end - start).Normalize()
     base = box.Min.Z * FEET
     openings = [
-        _opening(doc, doc.GetElement(i), start, direction, base)
+        _opening(doc, doc.GetElement(i), line, base)
         for i in wall.FindInserts(True, False, False, False)
     ]
     return {
         "start": _point(start)[:2],
         "end": _point(end)[:2],
+        "middle": _point(line.Evaluate(0.5, True))[:2] if isinstance(line, DB.Arc) else None,
         "thickness": wall.Width * FEET,
         "base": base,
         "height": (box.Max.Z - box.Min.Z) * FEET,
@@ -102,7 +119,7 @@ def _sketch(doc, element):
     for curves in doc.GetElement(element.SketchId).Profile:
         loop = []
         for curve in curves:
-            loop += [_point(p)[:2] for p in list(curve.Tessellate())[:-1]]
+            loop += [_point(p)[:2] for p in _corners_along(curve)]
         if len(loop) >= 3:
             loops.append(loop)
     return loops
@@ -125,7 +142,7 @@ def _corners(face):
     for curves in face.GetEdgesAsCurveLoops():
         loop = []
         for curve in curves:
-            loop += [_point(p) for p in list(curve.Tessellate())[:-1]]
+            loop += [_point(p) for p in _corners_along(curve)]
         loops.append(loop)
     return loops
 
@@ -154,15 +171,20 @@ def describe(doc):
                 model[kind].append(item)
 
     def read_wall(wall):
-        straight = isinstance(wall.Location, DB.LocationCurve) and isinstance(wall.Location.Curve, DB.Line)
-        if straight and wall.WallType.Kind == DB.WallKind.Basic:
+        known = isinstance(wall.Location, DB.LocationCurve) and isinstance(wall.Location.Curve, (DB.Line, DB.Arc))
+        if known and wall.WallType.Kind == DB.WallKind.Basic:
             return _wall(doc, wall)
 
     def read_floor(floor):
         return {"outline": _sketch(doc, floor), "top": floor.get_BoundingBox(None).Max.Z * FEET}
 
     def read_ceiling(ceiling):
-        return {"outline": _sketch(doc, ceiling), "elevation": ceiling.get_BoundingBox(None).Min.Z * FEET}
+        comment = ceiling.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
+        return {
+            "outline": _sketch(doc, ceiling),
+            "elevation": ceiling.get_BoundingBox(None).Min.Z * FEET,
+            "soffit": "soffit" in ((comment and comment.AsString()) or "").lower(),
+        }
 
     def read_roof(roof):
         return [

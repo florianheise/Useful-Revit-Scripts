@@ -5,6 +5,9 @@ divide the plan into cells, and every cell goes to one area or to none. The choi
 keeps close to the scan, but each metre of edge has a price, so small jogs are not
 worth keeping. Every edge of the result lies on one of the lines, and areas side by
 side share their edge exactly.
+
+Arcs can be given besides the lines. They divide the plan in the same way, drawn with
+short sides, and only as far as they reach.
 """
 
 import numpy as np
@@ -13,11 +16,13 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import breadth_first_order, connected_components, maximum_flow
 from scipy.spatial import cKDTree
 
+from .curves import distinct, on_arc
 from .geometry import Grid, angle_between, inside, is_simple, polygon_area, simplify_loop
 
 MAX_LINES = 40
 FLOOR_PRICE = 0.3  # square metres that one metre of edge is worth
 FLOOR_STEP = 0.3  # parallel edges closer than this become one
+MADE_UP = 4  # times the price for an edge along no line or arc
 LONG = 3.0  # a skewed side needs this length to be believed
 
 
@@ -79,28 +84,90 @@ def choose_lines(segments, step, fixed=(), snap=0.35, most=MAX_LINES):
     return lines
 
 
+def without_arcs(segments, arcs, reach=0.12):
+    """The segments that do not run along an arc."""
+    return [(a, b) for a, b in segments if on_arc(a, b, arcs, reach) is None] if arcs else segments
+
+
+def _halves(piece, normal, offset):
+    """The parts of a convex piece above and below a line. None for one that is empty."""
+    side = piece @ normal - offset
+    side[np.abs(side) < 1e-7] = 0
+    if (side >= 0).all():
+        return piece, None
+    if (side <= 0).all():
+        return None, piece
+    parts = []
+    for sign in (1, -1):
+        corners = []
+        for k, (p, s) in enumerate(zip(piece, side * sign)):
+            q, r = piece[(k + 1) % len(piece)], side[(k + 1) % len(piece)] * sign
+            if s >= 0:
+                corners.append(p)
+            if s * r < 0:
+                corners.append(p + s / (s - r) * (q - p))
+        parts.append(np.array(corners))
+    return parts
+
+
 def _cells(low, high, lines):
     """Convex pieces of a rectangle cut along all lines."""
     pieces = [np.array([low, [high[0], low[1]], high, [low[0], high[1]]], float)]
     for _, normal, offset in lines:
-        cut = []
-        for piece in pieces:
-            side = piece @ normal - offset
-            side[np.abs(side) < 1e-7] = 0
-            if (side >= 0).all() or (side <= 0).all():
-                cut.append(piece)
-                continue
-            for sign in (1, -1):
-                corners = []
-                for k, (p, s) in enumerate(zip(piece, side * sign)):
-                    q, r = piece[(k + 1) % len(piece)], side[(k + 1) % len(piece)] * sign
-                    if s >= 0:
-                        corners.append(p)
-                    if s * r < 0:
-                        corners.append(p + s / (s - r) * (q - p))
-                cut.append(np.array(corners))
-        pieces = cut
+        pieces = [part for piece in pieces for part in _halves(piece, normal, offset) if part is not None]
     return pieces
+
+
+def _caps(arcs):
+    """The areas between arcs and their chords, as [(normals pointing out, offsets)]."""
+    caps = []
+    for arc in arcs:
+        # A little longer, so that it reaches the lines it ends on.
+        past = min(0.2, (2 * np.pi - arc.sweep) * arc.radius / 2.1)
+        points = np.vstack([arc.at(-past), arc.points(), arc.at(arc.length + past)])
+        for ring in np.array_split(np.arange(len(points) - 1), int(np.ceil(arc.sweep / np.radians(100)))):
+            corners = points[ring[0] : ring[-1] + 2]
+            if arc.left < 0:
+                corners = corners[::-1]
+            along = np.roll(corners, -1, axis=0) - corners
+            normals = np.column_stack([along[:, 1], -along[:, 0]]) / np.hypot(*along.T)[:, None]
+            caps.append((normals, (normals * corners).sum(axis=1)))
+    return caps
+
+
+def _cut_caps(pieces, caps):
+    """Cut convex pieces along caps. Returns (new pieces, the old piece that each comes from)."""
+    items = list(zip(pieces, range(len(pieces))))
+    for normals, offsets in caps:
+        cut = []
+        for piece, old in items:
+            left, parts = piece, []
+            for normal, offset in zip(normals, offsets):
+                out, left = _halves(left, normal, offset)
+                if out is not None:
+                    parts.append((out, old))
+                if left is None:
+                    break
+            cut += [(piece, old)] if left is None else parts + [(left, old)]
+        items = cut
+    return [piece for piece, _ in items], np.array([old for _, old in items])
+
+
+def _made_up(places, lines, caps):
+    """Which positions on the sides of pieces lie on none of the lines and arcs.
+
+    Those sides come from cuts that only keep the pieces convex.
+    """
+    if not caps:
+        return np.zeros(len(places), bool)
+    real = np.zeros(len(places), bool)
+    for _, normal, offset in lines:
+        real |= np.abs(places @ normal - offset) < 1e-5
+    for normals, offsets in caps:
+        out = places @ normals.T - offsets
+        # The last side of a cap is its chord.
+        real |= (np.abs(out.max(axis=1)) < 1e-5) & (out.argmax(axis=1) < len(offsets) - 1)
+    return ~real
 
 
 def _cheapest(cost, pairs, price):
@@ -146,8 +213,11 @@ def _cheapest(cost, pairs, price):
     return label
 
 
-def _joined(pieces):
-    """(corner numbers of each piece, place of each corner), with shared corners counted once."""
+def _joined(pieces, hanging=False):
+    """(corner numbers of each piece, place of each corner), with shared corners counted once.
+
+    hanging: corners of one piece may lie along a side of another, which then gets them as well.
+    """
     corners = np.vstack(pieces)
     near = cKDTree(corners).query_pairs(1e-5, output_type="ndarray")
     graph = csr_matrix((np.ones(len(near)), (near[:, 0], near[:, 1])), shape=(len(corners),) * 2)
@@ -155,6 +225,27 @@ def _joined(pieces):
     where = np.zeros((total, 2))
     where[same] = corners
     cells = np.split(same, np.cumsum([len(p) for p in pieces])[:-1])
+    if hanging:
+        tree, between = cKDTree(where), {}
+
+        def on_side(i, j):
+            if (i, j) in between:
+                return between[i, j]
+            a, side = where[i], where[j] - where[i]
+            length = np.hypot(*side)
+            if length < 1e-6:
+                return []
+            close = np.array(tree.query_ball_point(a + side / 2, length / 2 + 1e-6), int)
+            t = (where[close] - a) @ side / length
+            off = np.abs((where[close] - a) @ [-side[1], side[0]]) / length
+            on = (off < 1e-5) & (t > 2e-6) & (t < length - 2e-6)
+            found = [int(k) for k in close[on][np.argsort(t[on])]]
+            between[i, j], between[j, i] = found, found[::-1]
+            return found
+
+        cells = [
+            np.array([k for i, j in zip(ring, np.roll(ring, -1)) for k in [i] + on_side(i, j)]) for ring in cells
+        ]
     return cells, where
 
 
@@ -225,22 +316,23 @@ def _outlines(cells, corners, chosen):
     return loops
 
 
-def tidy(labels, grid, lines, price, fill=1.0, smallest=1.0):
+def tidy(labels, grid, lines, price, fill=1.0, smallest=1.0, arcs=()):
     """Straight outlines for each area in a raster of labels, in which 0 is nothing.
 
     price is what a metre of edge costs, in square metres of disagreement with the raster.
     fill is the cost of covering a square metre where there was nothing.
+    arcs: edges may run along these as well.
     Returns, for each label from 1, a list of areas. Each is a list of loops, holes after the outside.
     """
     count = int(labels.max()) + 1
     filled = np.argwhere(labels > 0)
-    if not len(filled) or not lines:
+    if not len(filled) or not (lines or arcs):
         return [[] for _ in range(1, count)]
     low = grid.origin + (filled.min(axis=0) - 2) * grid.cell
     high = grid.origin + (filled.max(axis=0) + 3) * grid.cell
     pieces = _cells(low, high, lines)
 
-    normals, offsets = np.array([l[1] for l in lines]), np.array([l[2] for l in lines])
+    normals, offsets = np.array([l[1] for l in lines]).reshape(-1, 2), np.array([l[2] for l in lines])
     a, b = np.maximum(filled.min(axis=0) - 2, 0), filled.max(axis=0) + 3
     part = labels[a[0] : b[0], a[1] : b[1]]
     x, y = (grid.origin[k] + (a[k] + np.arange(part.shape[k]) + 0.5) * grid.cell for k in (0, 1))
@@ -255,6 +347,15 @@ def tidy(labels, grid, lines, price, fill=1.0, smallest=1.0):
     cell_of = np.full(place.max() + 1, -1)
     cell_of[place[: len(pieces)]] = np.arange(len(pieces))
     owner = cell_of[place[len(pieces) :]]
+    caps = _caps(arcs)
+    if caps:
+        pieces, old = _cut_caps(pieces, caps)
+        again = np.full(len(owner), -1)
+        for k in np.unique(owner[owner >= 0]):
+            own, new = np.flatnonzero(owner == k), np.flatnonzero(old == k)
+            for piece in new:
+                again[own if len(new) == 1 else own[inside(pieces[piece], xy[own])]] = piece
+        owner = again
     known = owner >= 0
     area = np.bincount(
         owner[known] * count + part.ravel()[known], minlength=len(pieces) * count
@@ -262,8 +363,8 @@ def tidy(labels, grid, lines, price, fill=1.0, smallest=1.0):
     cost = area[:, 1:].sum(axis=1, keepdims=True) - area + fill * area[:, :1]
     cost[:, 0] = area[:, 1:].sum(axis=1)
 
-    cells, where = _joined(pieces)
-    seen, pairs, lengths = {}, [], []
+    cells, where = _joined(pieces, hanging=bool(arcs))
+    seen, pairs, lengths, middles = {}, [], [], []
     for k, ring in enumerate(cells):
         for i, j in zip(ring, np.roll(ring, -1)):
             if i == j:
@@ -272,12 +373,15 @@ def tidy(labels, grid, lines, price, fill=1.0, smallest=1.0):
             if (j, i) in seen:
                 pairs.append((seen[j, i], k))
                 lengths.append(np.hypot(*(where[i] - where[j])))
+                middles.append((where[i] + where[j]) / 2)
     # The rim of the plan has a price as well.
     for (i, j), k in seen.items():
         if (j, i) not in seen:
             cost[k, 1:] += price * np.hypot(*(where[i] - where[j]))
     pairs = np.array(pairs, int).reshape(-1, 2)
-    label = _cheapest(cost, pairs, price * np.array(lengths))
+    lengths = np.array(lengths)
+    lengths[_made_up(np.array(middles).reshape(-1, 2), lines, caps)] *= MADE_UP
+    label = _cheapest(cost, pairs, price * lengths)
 
     result = []
     for k in range(1, count):
@@ -296,12 +400,12 @@ def tidy(labels, grid, lines, price, fill=1.0, smallest=1.0):
     return result
 
 
-def settle(areas_of, segments, reach):
+def settle(areas_of, segments, reach, arcs=()):
     """Move each straight run of edges onto the original sides along it, in all areas at once.
 
     One line serves edges in different places, and may be a little off in some of them.
     segments can be several lists, such as walls and then traced sides. The first with
-    sides along a third of the run or more is used.
+    sides along a third of the run or more is used. Sides along one of the arcs stay in place.
     """
     choices = segments if segments and isinstance(segments[0], list) else [segments]
     loops = [loop for areas in areas_of for area in areas for loop in area]
@@ -315,6 +419,7 @@ def settle(areas_of, segments, reach):
             along = -along
         normal = np.array([-along[1], along[0]])
         spans.append((along, normal, normal @ a, *sorted((a @ along, b @ along))))
+    curved = np.array([on_arc(a, b, arcs, 0.01) is not None for _, _, a, b in edges])
     links = [
         (i, j)
         for i, p in enumerate(spans)
@@ -330,6 +435,8 @@ def settle(areas_of, segments, reach):
         along, normal, here = spans[members[0]][:3]
         low, high = min(spans[m][3] for m in members), max(spans[m][4] for m in members)
         offset[run] = here
+        if curved[members].all():
+            continue
         for choice in choices:
             found = _along(choice, along, normal, here, low, high, reach)
             shared = sum(share for _, share in found)
@@ -342,10 +449,18 @@ def settle(areas_of, segments, reach):
     for loop in loops:
         n = len(loop)
         lines = [(spans[start + k][1], offset[run_of[start + k]]) for k in range(n)]
-        corners = [
-            np.linalg.solve(np.array([lines[k - 1][0], lines[k][0]]), [lines[k - 1][1], lines[k][1]])
-            for k in range(n)
-        ]
+        corners = []
+        for k in range(n):
+            (p, u), (q, v) = lines[k - 1], lines[k]
+            bent = [curved[start + (k - 1) % n], curved[start + k]]
+            if all(bent):
+                corners.append(loop[k])
+            elif any(bent) and abs(p[0] * q[1] - p[1] * q[0]) < 0.35:
+                # An arc that runs on into a straight side.
+                normal, offset_there = (p, u) if bent[1] else (q, v)
+                corners.append(loop[k] + (offset_there - normal @ loop[k]) * normal)
+            else:
+                corners.append(np.linalg.solve(np.array([p, q]), [u, v]))
         moved.append(np.array(corners))
         start += n
     if any(not is_simple(new) or polygon_area(new) * polygon_area(old) <= 0 for new, old in zip(moved, loops)):
@@ -391,11 +506,12 @@ def paint(areas_of, grid):
     return labels.reshape(grid.shape)
 
 
-def tidy_floors(floors_of, groups, axis, smallest):
+def tidy_floors(floors_of, groups, axis, smallest, arcs_of=None):
     """Give floors long straight edges.
 
     groups lists the storeys whose floors lie side by side, so that they keep a common edge.
     A gap less than a metre wide is filled: it is a cupboard or a wall that was not seen.
+    arcs_of: for each storey, the arcs that its floors may end on.
     """
     c, s = np.cos(axis), np.sin(axis)
     turn = np.array([[c, s], [-s, c]])
@@ -412,8 +528,10 @@ def tidy_floors(floors_of, groups, axis, smallest):
         nearest = ndimage.distance_transform_edt(labels == 0, return_distances=False, return_indices=True)
         labels[gaps] = labels[tuple(nearest)][gaps]
         edges = [side for areas in turned for area in areas for loop in area for side in sides(loop)]
-        tidied = tidy(labels, grid, choose_lines(edges, FLOOR_STEP), FLOOR_PRICE, smallest=smallest)
-        tidied = settle(tidied, edges, FLOOR_STEP + 0.05)
+        arcs = distinct([arc.turned(turn) for k in group for arc in arcs_of[k]]) if arcs_of else []
+        edges = without_arcs(edges, arcs)
+        tidied = tidy(labels, grid, choose_lines(edges, FLOOR_STEP), FLOOR_PRICE, smallest=smallest, arcs=arcs)
+        tidied = settle(tidied, edges, FLOOR_STEP + 0.05, arcs)
         for k, areas in zip(group, tidied):
             result[k] = [[loop @ turn for loop in area] for area in areas]
     return result

@@ -3,6 +3,8 @@
 import numpy as np
 from scipy.spatial import cKDTree
 
+from .curves import on_arc, polygon_area  # noqa: F401, used from here by the others
+
 
 def thin(points, size):
     """Average the points in each cube of the given size.
@@ -105,8 +107,8 @@ def trace_loops(mask):
     return loops
 
 
-def simplify_loop(loop, tolerance):
-    """Douglas-Peucker on a closed loop."""
+def simplify_loop(loop, tolerance, arcs=()):
+    """Douglas-Peucker on a closed loop. The ends of arcs along it are always kept."""
 
     def reduce(points):
         keep = np.zeros(len(points), bool)
@@ -134,12 +136,14 @@ def simplify_loop(loop, tolerance):
     loop = np.roll(loop, -first, axis=0)
     far = int(np.hypot(*(loop - loop[0]).T).argmax())
     closed = np.vstack([loop, loop[:1]])
-    return np.vstack([reduce(closed[: far + 1])[:-1], reduce(closed[far:])[:-1]])
-
-
-def polygon_area(loop):
-    x, y = np.asarray(loop, float).T
-    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+    stops = {0, far, len(loop)}
+    for arc in arcs:
+        for tip in (arc.start, arc.end):
+            away = np.hypot(*(loop - tip).T)
+            if away.min() < 0.2:
+                stops.add(int(away.argmin()))
+    stops = sorted(stops)
+    return np.vstack([reduce(closed[a : b + 1])[:-1] for a, b in zip(stops, stops[1:])])
 
 
 def inside(loop, xy):
@@ -178,21 +182,22 @@ def is_simple(loop):
 
 
 def square_up(loop, axis, snap_lines=(), angle_tolerance=np.radians(12), snap=0.15,
-              snap_angle=np.radians(3)):
+              snap_angle=np.radians(3), arcs=()):
     """Straighten a traced outline.
 
     Edges close to the building axes are aligned to them, and moved onto a
     line in snap_lines that is within `snap` and nearly parallel. Corners are recomputed from the edges.
     snap_lines holds (angle, normal, offset) for each line, such as a wall face.
     If the result would cross itself, it tries without the wall faces, then gives
-    up and returns the traced outline.
+    up and returns the traced outline. Edges along one of the arcs stay as they were traced.
     """
     n = len(loop)
     lines = []
     for i in range(n):
         a, b = loop[i], loop[(i + 1) % n]
         angle = np.arctan2(b[1] - a[1], b[0] - a[0]) % np.pi
-        for candidate in (axis, axis + np.pi / 2):
+        bent = bool(arcs) and on_arc(a, b, arcs, 0.12) is not None
+        for candidate in () if bent else (axis, axis + np.pi / 2):
             turn = angle_between(angle, candidate)
             # A long edge that is really skewed must keep its angle.
             if turn < angle_tolerance and np.sin(turn) * np.hypot(*(b - a)) < 0.2:
@@ -200,7 +205,7 @@ def square_up(loop, axis, snap_lines=(), angle_tolerance=np.radians(12), snap=0.
         normal = np.array([-np.sin(angle), np.cos(angle)])
         offset = float(normal @ (a + b) / 2)
         best, middle = snap, (a + b) / 2
-        for line_angle, line_normal, line_offset in snap_lines:
+        for line_angle, line_normal, line_offset in () if bent else snap_lines:
             if angle_between(angle, line_angle) > snap_angle:
                 continue
             # Compare at the middle of this edge.
@@ -245,7 +250,7 @@ def square_up(loop, axis, snap_lines=(), angle_tolerance=np.radians(12), snap=0.
         if before * after > 0 and abs(after - before) < 0.15 * abs(before) + 0.5:
             return corners
     if snap_lines:
-        return square_up(loop, axis, (), angle_tolerance, snap, snap_angle)
+        return square_up(loop, axis, (), angle_tolerance, snap, snap_angle, arcs)
     return loop
 
 

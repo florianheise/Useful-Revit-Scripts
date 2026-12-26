@@ -22,11 +22,13 @@ from .levels import (
     trace_floor,
 )
 from .openings import add_openings
+from .curves import neat
 from .roofs import find_planes, find_roofs
 from .rooms import FLOOR_STEP, Rooms, closed_rooms
 from .settings import Settings
+from .soffits import roof_there, soffits_of_all, without_soffits
 from .tidy import tidy_floors
-from .walls import drop_repeats, find_walls, main_axis
+from .walls import drop_repeats, find_walls, main_axis, straight_pieces, wall_arcs
 
 
 MIN_ENCLOSURE = 0.55  # share of a room's edge that must have a wall
@@ -160,7 +162,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     storeys, walls_of, columns_of, ceilings_of = [
         [of[k] for k in order] for of in (storeys, walls_of, columns_of, ceilings_of)
     ]
-    floors_of = trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
+    floors_of, arcs_of = trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
     beside = []  # storeys whose floors lie side by side
     for k, storey in enumerate(storeys):
         group = next((g for g in beside if abs(storeys[g[0]].floor.z - storey.floor.z) < SPLIT_LEVEL), None)
@@ -168,10 +170,19 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             beside.append([k])
         else:
             group.append(k)
-    floors_of = tidy_floors(floors_of, beside, axis, settings.min_floor_opening)
+    floors_of = tidy_floors(floors_of, beside, axis, settings.min_floor_opening, arcs_of)
     ceilings_of = tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, beside, axis, grid)
     roofs = find_roofs(points, storeys, grid, settings, planes, axis)
     roofs = complete(roofs, points, storeys, beside, floors_of, ceilings_of, axis)
+    soffits_of = soffits_of_all(points, storeys, walls_of, floors_of, ceilings_of, beside, axis, grid)
+    roofs = without_soffits(roofs, soffits_of)
+    for ceilings, soffits in zip(ceilings_of, soffits_of):
+        ceilings += [s for s in soffits if not roof_there(s, roofs)]
+    for areas in floors_of + [[c.loops for c in ceilings] for ceilings in ceilings_of]:
+        for loops in areas:
+            loops[:] = [neat(loop) for loop in loops]
+    for roof in roofs:
+        roof.outline = neat(roof.outline)
     log("%d floor level(s) and %d roof plane(s) found" % (len(storeys), len(roofs)))
 
     result = {
@@ -250,6 +261,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                         "outline": [(loop + shift[:2]).tolist() for loop in ceiling.loops],
                         "elevation": round(float(ceiling.z + shift[2]), 3),
                         "seen": ceiling.seen,  # share of it that the scan shows
+                        "soffit": ceiling.soffit,  # outside, under eaves or an overhang
                     }
                     for ceiling in ceilings
                 ],
@@ -257,6 +269,8 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                     {
                         "start": (w.start + shift[:2]).tolist(),
                         "end": (w.end + shift[:2]).tolist(),
+                        # A point halfway along a curved wall, on its centre line like the ends.
+                        "middle": (w.arc.at(w.length / 2) + shift[:2]).tolist() if w.arc else None,
                         "thickness": round(w.thickness, 4),
                         "thickness_measured": w.two_sided,
                         "coverage": round(w.coverage, 2),
@@ -302,7 +316,7 @@ def foot(wall, storey):
 
 def is_column(wall, column):
     """True if a short wall is really the given column."""
-    ends = np.array([wall.start, wall.end, (wall.start + wall.end) / 2]) - column.centre
+    ends = np.array([wall.start, wall.end, wall.at(wall.length / 2)]) - column.centre
     return np.hypot(*ends.T).max() < np.hypot(column.width, column.depth) / 2 + 0.15
 
 
@@ -313,8 +327,8 @@ def tells_indoors(storey, rooms, closed):
 
 
 def trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings):
-    """Floor outlines of every storey, fitted to the walls and to each other."""
-    floors = [None] * len(storeys)
+    """(floor outlines, the arcs in them) of every storey, fitted to the walls and to each other."""
+    floors, arcs_of = [None] * len(storeys), [[] for _ in storeys]
     # Annexes first, so that the main floor can end where they begin.
     for k in sorted(range(len(storeys)), key=lambda k: storeys[k].room is None):
         storey, walls = storeys[k], walls_of[k]
@@ -324,7 +338,7 @@ def trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
             if j != k and abs(storeys[j].floor.z - storey.floor.z) < SPLIT_LEVEL
         ]
         edges = []
-        for wall in (w for j in near for w in walls_of[j]):
+        for wall in straight_pieces(w for j in near for w in walls_of[j]):
             for side in (-0.5, 0.5):
                 shift = side * wall.thickness * wall.normal
                 edges.append((wall.start + shift, wall.end + shift))
@@ -355,10 +369,12 @@ def trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
             others &= ~indoors
         axis = main_axis(walls)
         shared = walls + [w for j in near for w in walls_of[j]] if indoors is not None else walls
+        arcs_of[k] = wall_arcs(shared)
         floors[k] = trace_floor(
-            points, storey, shared, axis, settings, grid, indoors, whole, edges, slab, others
+            points, storey, shared, axis, settings, grid, indoors, whole, edges, slab, others,
+            list(arcs_of[k]), arcs_of[k],
         )
-    return floors
+    return floors, arcs_of
 
 
 def hand_over(storeys, walls_of, maps):
@@ -408,8 +424,7 @@ def describe(roof, shift):
 
 def _roof_heights(wall, roof):
     """Heights of the roof's lower face along the part of the wall beneath it."""
-    t = np.linspace(0.02, 0.98, 25)[:, None]
-    line = wall.start + t * (wall.end - wall.start)
+    line = wall.at(np.linspace(0.02, 0.98, 25) * wall.length)
     return roof.underside(line[roof.covers(line)])
 
 

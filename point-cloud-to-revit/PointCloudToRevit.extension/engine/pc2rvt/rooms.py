@@ -137,11 +137,11 @@ class Rooms:
 
     def ceiling_beside(self, wall, room, usual):
         """Height of the ceiling in the given room next to a wall."""
-        t = np.arange(0.05, wall.length, 0.05)[:, None]
+        t = np.arange(0.05, wall.length, 0.05)
         found = []
         for side in (-1, 1):
             for d in np.arange(0.15, 1.0, 0.1):
-                xy = wall.start + t * wall.direction + side * (wall.thickness / 2 + d) * wall.normal
+                xy = wall.at(t, side * (wall.thickness / 2 + d))
                 height = self.grid.sample(self.ceiling, xy)
                 found.append(height[self.grid.sample(room, xy) & ~np.isnan(height)])
         found = np.concatenate(found)
@@ -149,13 +149,11 @@ class Rooms:
 
     def beside(self, wall, raster, near=0.10, far=0.40):
         """Share of the length of a wall with the raster set, on each of its two sides."""
-        t = np.arange(0.05, wall.length, 0.05)[:, None]
+        t = np.arange(0.05, wall.length, 0.05)
         out = []
         for side in (-1, 1):
             shares = [
-                self.grid.sample(
-                    raster, wall.start + t * wall.direction + side * (wall.thickness / 2 + d) * wall.normal
-                ).mean()
+                self.grid.sample(raster, wall.at(t, side * (wall.thickness / 2 + d))).mean()
                 for d in (near, (near + far) / 2, far)
             ]
             out.append(float(np.mean(shares)))
@@ -173,9 +171,8 @@ def enclosure(room, walls, grid):
     xy = grid.origin + (edge + 0.5) * grid.cell
     lined = np.zeros(len(xy), bool)
     for wall in walls:
-        along = (xy - wall.start) @ wall.direction
-        across = np.abs((xy - wall.start) @ wall.normal)
-        heading = np.arctan2(wall.direction[1], wall.direction[0]) % np.pi
+        along, across = wall.local(xy)
+        across, heading = np.abs(across), wall.heading(along) % np.pi
         lined |= (
             (along > -0.2)
             & (along < wall.length + 0.2)
@@ -200,7 +197,7 @@ def wall_cells(walls, grid):
         t = np.arange(-0.15, wall.length + 0.15, grid.cell / 2)
         half = max(wall.thickness / 2, grid.cell)
         for d in np.arange(-half, half + grid.cell / 2, grid.cell / 2):
-            ij = grid.index(wall.start + t[:, None] * wall.direction + d * wall.normal)
+            ij = grid.index(wall.at(t, d))
             solid[ij[:, 0], ij[:, 1]] = True
     return solid
 

@@ -13,7 +13,7 @@ from Autodesk.Revit import DB
 from System.Collections.Generic import List
 
 from pc2rvt_addin import FEET
-from pc2rvt_addin.plan import clean_loop, height_groups, nearest, slope_edge, unused_name
+from pc2rvt_addin.plan import clean_loop, height_groups, nearest, outline_parts, slope_edge, unused_name
 
 LEVEL_REACH = 0.30 / FEET  # a level this close to the foot of a roof is used as it is
 CLOSE = 0.005 / FEET
@@ -96,12 +96,25 @@ class _Shape(object):
             raise ValueError("Revit gave it another height than the scan.")
 
 
-def _footprint(doc, points, level, roof_type):
+def _curves(points, corners, curved=True):
+    """Lines and arcs of an outline, through the corners that belong to its points."""
+    count = len(points)
+    if not curved:
+        return [DB.Line.CreateBound(corners[i], corners[(i + 1) % count]) for i in range(count)]
+    # Carry the corners along, so that each part finds its own.
+    tagged = [(p[0], p[1], corner) for p, corner in zip(points, corners)]
+    return [
+        DB.Line.CreateBound(a[2], b[2]) if middle is None else DB.Arc.Create(a[2], b[2], middle[2])
+        for _, a, middle, b in outline_parts(tagged)
+    ]
+
+
+def _footprint(doc, points, level, roof_type, curved=True):
     """A flat roof over the points. Returns (roof, corners, model lines)."""
     corners = [DB.XYZ(p[0] / FEET, p[1] / FEET, level.ProjectElevation) for p in points]
     footprint = DB.CurveArray()
-    for i, corner in enumerate(corners):
-        footprint.Append(DB.Line.CreateBound(corner, corners[(i + 1) % len(corners)]))
+    for curve in _curves(points, corners, curved):
+        footprint.Append(curve)
     # Documented as an output only, but Revit refuses it when it comes in empty.
     sides = clr.Reference[DB.ModelCurveArray](DB.ModelCurveArray())
     element = doc.Create.NewFootPrintRoof(footprint, level, roof_type, sides)
@@ -130,7 +143,7 @@ def _by_corners(doc, shape, level, roof_type):
     """A flat roof whose corners are then lifted to their heights."""
     if not shape.slope:
         raise ValueError("It is flat already.")
-    element, corners, _ = _footprint(doc, shape.outline, level, roof_type)
+    element, corners, _ = _footprint(doc, shape.outline, level, roof_type, False)
     doc.Regenerate()
     lowest = min(p[2] for p in shape.outline)
     editor = element.GetSlabShapeEditor()
@@ -152,8 +165,9 @@ def _as_solid(doc, shape, level, roof_type):
     """A plain solid in the Roofs category, which needs no rules of Revit's roofs."""
     corners = [DB.XYZ(p[0] / FEET, p[1] / FEET, shape.underside(p[2])) for p in shape.outline]
     loop = DB.CurveLoop()
-    for i, corner in enumerate(corners):
-        loop.Append(DB.Line.CreateBound(corner, corners[(i + 1) % len(corners)]))
+    # An arc on a slope is part of an ellipse, so only a level roof gets true arcs.
+    for curve in _curves(shape.outline, corners, not shape.slope):
+        loop.Append(curve)
     loops, shapes = List[DB.CurveLoop](), List[DB.GeometryObject]()
     loops.Add(loop)
     shapes.Add(
