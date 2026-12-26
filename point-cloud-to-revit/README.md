@@ -24,6 +24,17 @@ A **Point Cloud** tab appears.
 
 Each new element's Comments parameter records the measured thickness and, for walls, the confidence.
 
+### Trees
+
+1. For part of a large scan, open a 3D view and set a section box. Include the ground around the trees.
+2. Click **Find trees**. It lists each tree with its height, crown width, trunk diameter at 1.4 m and confidence. Low-confidence ones start unticked. This button needs no Python.
+3. Place the ticked trees and check them against the scan. Running it again adds only trees that are not in the model yet. One undo removes a batch.
+4. To identify them on site, click **Send to TreeID** and save the file. In the TreeID app, choose **Open a backup file** and pick it. Nothing is sent over the internet.
+
+Trees are solids in the Planting category, marked T1, T2 and so on, with their sizes in Comments. **Find trees** does not use the results of Detect, and Create does not touch the trees.
+
+Map positions are exact when the shared coordinates are MGA (GDA94 or GDA2020). Otherwise they are measured from the survey point, taken to be at the project address.
+
 ## What to expect
 
 It gives a first draft to check, not a finished model.
@@ -49,6 +60,7 @@ It gives a first draft to check, not a finished model.
 - Floors are flat. Voids of 1.5 m² or more are kept on upper storeys. The lowest storey is filled in, so an opening to a cellar is not cut.
 - Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
+- **Trees:** ones that stand apart with a visible trunk come out best. Packed trees, hedges and shrubs are often split or joined. On a public street scan that was not used for tuning, it found 64% of the labelled trees, and 88% of what it listed was a plant. Trunk diameters need dense points and have not been compared with a tape. See [`trees/README.md`](trees/README.md).
 
 ## How it works
 
@@ -56,6 +68,7 @@ It gives a first draft to check, not a finished model.
 | --- | --- | --- |
 | `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements |
 | `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns and roofs, draws the preview |
+| `PointCloudToRevit.extension/bin` | Revit | Finds, places and exports trees. Compiled from the C# in [`trees`](trees/README.md) for Revit 2027 |
 
 Revit limits how many points it returns per request, and returns an arbitrary subset if more would match. The add-on asks for 500,000 at a time. Any tile that comes back full is halved and read again, so no points are silently lost.
 
@@ -69,6 +82,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** earlier versions of Detect ran to the end on a real two-storey house. They missed many of its walls and its garage. This version was run on a thinned copy of that scan outside Revit and found the garage, the lower rooms, most of the walls, the one free-standing column, and most of the doors and windows, checked by eye. Some were missed and some are false. It has not been run in Revit yet.
-- **Not tested in Revit:** Create, doors, windows, columns, roofs, lower rooms, the two Jobs buttons, and how Revit joins the new walls.
+- **Trees:** both buttons and their windows ran under Wine, from IronPython 3.4, with a stand-in for Revit and a made-up site under a turned and shifted scan. All three trees were found, measured, placed and exported, and none were repeated on a second run. On the thinned house scan it listed one tree, with low confidence, where one stands at the edge, and nothing inside the house.
+- **Not tested in Revit:** the two tree buttons, Create, doors, windows, columns, roofs, lower rooms, the two Jobs buttons, and how Revit joins the new walls.
 
-To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.
+To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder. For the tree finder, `dotnet test trees/tests`.

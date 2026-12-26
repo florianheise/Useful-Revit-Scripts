@@ -1,0 +1,2 @@
+title: "Find\ntrees"
+tooltip: Finds the trees in a linked point cloud, lists their height, crown width and trunk diameter, and places the ones you tick. One undo removes them.
