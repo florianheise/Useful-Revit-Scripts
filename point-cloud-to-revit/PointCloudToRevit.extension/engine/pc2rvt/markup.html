@@ -158,12 +158,12 @@ const takePicture=async file=>{let map;try{map=await createImageBitmap(file)}cat
  const k=Math.min(1,3000/Math.max(map.width,map.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(map.width*k));c.height=Math.max(1,Math.round(map.height*k));
  const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(map,0,0,c.width,c.height);
  // North up and as large as the scan, until it is lined up.
- const i=plans.roofs,s=Math.min(i.w/c.width,i.h/c.height);aerial={image:c.toDataURL('image/jpeg',.88),w:c.width,h:c.height,turn:[s,0],at:[i.x+i.w/2-s*c.width/2,i.y+i.h/2+s*c.height/2],lined_up:false};
+ const i=plans.roofs,s=Math.min(i.w/c.width,i.h/c.height);layout=null;aerial={image:c.toDataURL('image/jpeg',.88),w:c.width,h:c.height,turn:[s,0],at:[i.x+i.w/2-s*c.width/2,i.y+i.h/2+s*c.height/2],lined_up:false};
  tab=model.storeys.length;tool='select';pick=draft=null;pairs=[];await showAerial();fit();draw();keepAerial()};
 const PAIRS=['Picture: click a roof corner that you can also find on the scan.','Scan: click the same corner here.','Picture: click a second corner, as far from the first as you can.','Scan: click the same second corner here.'];
 const pairUp=p=>{pairs.push(pairs.length%2?p:onPicture(p));if(pairs.length<4)return draw();
  const z=p=>[p[0],-p[1]],[a,A,b,B]=pairs;pairs=null;if(dist(a,b)<5||dist(A,B)<.5){say('The two corners are too close together. Line it up again',true);return draw()}
- aerial.turn=over(sub(B,A),sub(z(b),z(a)));aerial.at=sub(A,times(aerial.turn,z(a)));aerial.lined_up=true;tool='lines';draw();keepAerial()};
+ aerial.turn=over(sub(B,A),sub(z(b),z(a)));aerial.at=sub(A,times(aerial.turn,z(a)));aerial.lined_up=true;tool='select';draw();keepAerial();layoutRoof()};
 // Lines join at ends, then on other lines, then at the corners of the present roofs.
 const snapLine=(p,from,free)=>{if(free)return p;const near=12/view.s;let best=null,off=near;const ends=[...model.roof_lines.flat(),...(draft||[]),...surveyed().flat()];
  for(const e of ends)if(dist(e,p)<off){off=dist(e,p);best=e}if(best)return [...best];
@@ -171,10 +171,24 @@ const snapLine=(p,from,free)=>{if(free)return p;const near=12/view.s;let best=nu
  let way=null;if(from&&dist(p,from)>.02){const a=Math.atan2(p[1]-from[1],p[0]-from[0]),q=Math.PI/4,k=axis+Math.round((a-axis)/q)*q;if(Math.abs(Math.atan2(Math.sin(a-k),Math.cos(a-k)))<.05)way={p:from,u:[Math.cos(k),Math.sin(k)]}}
  if(line&&way){const m=meet(line.p,line.u,way.p,way.u);if(m&&dist(m,p)<2*near)return m}
  const on=line||way;return on?add(on.p,on.u,dot(sub(p,on.p),on.u)):p};
+const putRoofs=(r,old)=>{const gone=r.replaced.map(k=>old[k].id),made=load({storeys:[],roofs:r.roofs}).roofs;model.roofs=[...model.roofs.filter(f=>!gone.includes(f.id)),...made];
+ for(const s of model.storeys)for(const w of s.walls)if(w.under.some(i=>gone.includes(i)))w.under=[...w.under.filter(i=>!gone.includes(i)),...made.filter(f=>{const l=wallLine(w);return [.05,.25,.5,.75,.95].some(t=>inLoop(f.loops[0],l.at(t*l.len)))}).map(f=>f.id)]};
+// The picture as seen on the plan, for the engine, which cannot read picture files.
+const pictureOnPlan=async()=>{const i=plans.roofs,cell=Math.max(.08,Math.sqrt(i.w*i.h/4e6)),w=Math.ceil(i.w/cell),h=Math.ceil(i.h/cell),c=document.createElement('canvas');c.width=w;c.height=h;
+ const g=c.getContext('2d',{willReadFrequently:true}),[kr,ki]=aerial.turn.map(v=>v/cell);g.fillStyle='#808080';g.fillRect(0,0,w,h);g.imageSmoothingQuality='high';
+ g.setTransform(kr,-ki,ki,kr,(aerial.at[0]-i.x)/cell,h-(aerial.at[1]-i.y)/cell);g.drawImage(await createImageBitmap(await (await fetch(aerial.image)).blob()),0,0);
+ const d=g.getImageData(0,0,w,h).data;let t='';for(let k=0;k<d.length;k+=4*4096){const part=[];for(let j=k;j<Math.min(k+4*4096,d.length);j+=4)part.push(d[j],d[j+1],d[j+2]);t+=String.fromCharCode(...part)}
+ return {pixels:btoa(t),width:w,height:h,origin:[i.x,i.y],cell}};
+const layoutRoof=async()=>{if(busyRoof)return;busyRoof=true;layout=null;say('Comparing roofs with the picture. This takes up to a minute');drawSide();
+ try{const old=model.roofs,sent=pack(model),r=await send('/layout',{storeys:sent.storeys,roofs:sent.roofs,picture:await pictureOnPlan()});busyRoof=false;layout=r.parts;
+  if(r.roofs.length){change(()=>putRoofs(r,old));say('Roof laid out as in the picture. Ctrl+Z takes it back')}else{draw();say('The picture shows the roof that is already there')}}
+ catch(e){busyRoof=false;draw();say(e.message,true)}};
+let layout=null;
+const layoutText=()=>{if(!layout)return '';const kind={hip:'Hipped roof',gable:'Roof with a gable',low:'Low roof',kept:'Left as it was'};
+ return `<ul style="margin:10px 0;padding-left:18px">${layout.map(p=>`<li>${kind[p.kind]}, ${Math.round(p.area)} m²</li>`).join('')}</ul>${layout.some(p=>p.kind==='low')?'<p>The scan does not show the low roofs. They are put just above the ceilings at 3°, so check their height and fall.</p>':''}`};
 const buildRoof=async()=>{if(busyRoof)return;busyRoof=true;say('Working out heights from the scan');drawSide();
- try{const r=await send('/roof',{lines:model.roof_lines,roofs:pack(model).roofs}),gone=r.replaced.map(k=>model.roofs[k].id);
-  busyRoof=false;change(()=>{const lines=r.open.length?model.roof_lines:[];const made=load({storeys:[],roofs:r.roofs}).roofs;model.roofs=[...model.roofs.filter(f=>!gone.includes(f.id)),...made];
-   for(const s of model.storeys)for(const w of s.walls)if(w.under.some(i=>gone.includes(i)))w.under=[...w.under.filter(i=>!gone.includes(i)),...made.filter(f=>{const l=wallLine(w);return [.05,.25,.5,.75,.95].some(t=>inLoop(f.loops[0],l.at(t*l.len)))}).map(f=>f.id)];
+ try{const r=await send('/roof',{lines:model.roof_lines,roofs:pack(model).roofs}),old=model.roofs;
+  busyRoof=false;change(()=>{const lines=r.open.length?model.roof_lines:[];putRoofs(r,old);
    model.roof_lines=lines;draft=null;if(!r.open.length)tool='select'});
   if(r.open.length)alertLoose(r.open)}
  catch(e){busyRoof=false;draw();say(e.message,true)}};
@@ -223,15 +237,15 @@ const drawSide=()=>{const f=found(),el=$('side');let h='';const wire={};
  if($('del'))$('del').onclick=remove;if($('reds'))$('reds').onclick=()=>change(()=>{storey().walls=storey().walls.filter(w=>w.confidence>=.5)});
  wireAerial();
  if($('reset'))$('reset').onclick=async()=>{const r=await send('/original');change(()=>{model=load(r)});pick=null;draw()}};
-const aerialPanel=()=>`<h2>Aerial picture</h2>`+(!aerial?`<p>Paste a picture of the roof from above with Ctrl+V, drop it here, or choose a file. Then trace its edges, and the slopes are built from them with the heights in the scan.</p><button id="choose">Choose a picture</button>`:
+const aerialPanel=()=>`<h2>Aerial picture</h2>`+(!aerial?`<p>Paste a picture of the roof from above with Ctrl+V, drop it here, or choose a file. It shows what kind of roof this is, and the walls and the scan give the measures.</p><button id="choose">Choose a picture</button>`:
  pairs?`<p>Step ${pairs.length+1} of 4. ${PAIRS[pairs.length]}</p><button id="stop">Stop</button>`:
- `${aerial.lined_up?'':'<p class="warn">The picture is not lined up with the scan yet.</p>'}<button id="line">Line up again</button><label>Picture strength<input id="strength" type="range" min="0" max="1" step=".05" value="${opacity}"></label><button id="unpicture">Remove the picture</button>`)
- +`<h2 style="margin-top:18px">Roof lines</h2>`+(model.roof_lines.length?`<p>${model.roof_lines.length} lines drawn.</p>${loose.length?`<p class="warn">${loose.length} line ends lead nowhere, so they were left out. Join them to another line and build again.</p>`:''}<button id="build" ${busyRoof?'disabled':''}>Build roof</button><button id="unlines">Remove all lines</button>`:`<p>Choose Roof lines above, and trace the gutters, ridges, hips and valleys.</p>`)
+ `${aerial.lined_up?'':'<p class="warn">The picture is not lined up with the scan yet.</p>'}${aerial.lined_up?`<button id="layout" ${busyRoof?'disabled':''}>${busyRoof?'Working':'Lay out the roof as in the picture'}</button>${layoutText()}`:''}<button id="line">Line up again</button><label>Picture strength<input id="strength" type="range" min="0" max="1" step=".05" value="${opacity}"></label><button id="unpicture">Remove the picture</button>`)
+ +`<h2 style="margin-top:18px">Roof lines</h2>`+(model.roof_lines.length?`<p>${model.roof_lines.length} lines drawn.</p>${loose.length?`<p class="warn">${loose.length} line ends lead nowhere, so they were left out. Join them to another line and build again.</p>`:''}<button id="build" ${busyRoof?'disabled':''}>Build roof</button><button id="unlines">Remove all lines</button>`:`<p>To set every edge yourself, choose Roof lines above, and trace the gutters, ridges, hips and valleys.</p>`)
  +(surveyed().length?`<button id="fromsurvey">Add the lines of the survey</button><p>The dashed purple lines are from ${esc(model.survey.name)}.${model.survey.used?'':' They were not used, because they do not lie on the scan.'}</p>`:'');
 const wireAerial=()=>{const on=(i,f)=>{if($(i))$(i).onclick=f};
  on('choose',()=>{const f=document.createElement('input');f.type='file';f.accept='image/*';f.onchange=()=>f.files[0]&&takePicture(f.files[0]);f.click()});
  on('fromsurvey',()=>{tool='lines';change(()=>{const has=l=>model.roof_lines.some(k=>Math.min(dist(k[0],l[0])+dist(k[1],l[1]),dist(k[0],l[1])+dist(k[1],l[0]))<.02);for(const l of surveyed())if(!has(l))model.roof_lines.push(structuredClone(l))})});
- on('stop',()=>{pairs=null;draw()});on('line',()=>{pairs=[];draft=null;draw()});on('unpicture',()=>{aerial=null;draw();keepAerial()});on('build',buildRoof);on('unlines',()=>change(()=>{model.roof_lines=[];draft=null;loose=[]}));
+ on('stop',()=>{pairs=null;draw()});on('line',()=>{pairs=[];draft=null;draw()});on('unpicture',()=>{aerial=null;draw();keepAerial()});on('build',buildRoof);on('layout',layoutRoof);on('unlines',()=>change(()=>{model.roof_lines=[];draft=null;loose=[]}));
  if($('strength'))$('strength').oninput=e=>{opacity=+e.target.value;drawPlan()}};
 const count=(s,k)=>s.walls.reduce((n,w)=>n+w.openings.filter(o=>o.kind===k).length,0);
 const touched=f=>{if(f.kind==='wall'||f.kind==='opening')f.e.confidence=1;if(f.kind==='opening')f.wall.confidence=1;if(f.kind==='column')f.e.confidence=1;if(f.wall)keepIn(f.wall);if(f.kind==='wall')keepIn(f.e)};

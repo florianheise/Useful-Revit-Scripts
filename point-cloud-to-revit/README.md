@@ -43,14 +43,17 @@ The page runs on your own computer and sends nothing out. Doors, windows and col
 
 ## Use an aerial picture for the roof
 
-Where the scan shows little of the roof, trace it over a picture from above.
+Where the scan shows little of the roof, a picture from above tells what kind of roof it is.
 
 1. Click **Mark up**, then **Roofs**, and paste the picture with Ctrl+V. You can also drop a file on the page or choose one.
 2. Line it up: click a roof corner in the picture and the same corner on the scan, then do the same with a second corner far from the first.
-3. Click **Roof lines** and trace every edge: gutters, ridges, hips and valleys. Lines join at their ends and on each other. Hold Shift to switch that off.
-4. Click **Build roof**. The new slopes replace the ones that were there. **Undo** brings back the old roof and the lines.
+3. The roof is laid out by itself, which takes up to a minute. **Undo** brings back the old one, and **Lay out the roof as in the picture** does it again.
 
-The picture only tells where the edges are. Where the scan shows part of a slope, its pitch and height come from there. The other slopes get the same pitch and eaves height, and meet along the lines you drew. Corners can move by up to 500 mm to where the slopes really meet. Without any scanned slope, the pitch and height of the old roof are used.
+The picture only decides the layout: one connected roof or several separate ones, about where, and hips or gables. No measure is taken from it. Every roof that is tried stands on the walls that Detect found. Its gutters lie where the scanned slopes come down to them, or at the usual overhang, and pitch and height come from the scan. The one that looks most like the picture is used. If the present roof looks best, it stays.
+
+The parts of the building between separate pitched roofs get a low roof at 3°, 200 mm above the ceilings. The scan does not show those, so check their height and fall. A separate gable roof is only used if one of its slopes was scanned. The layout can be no better than the walls: a step in the roof that no wall shows is not found. It needs a pitched roof from Detect to start with.
+
+To set the edges yourself, click **Roof lines** and trace every one: gutters, ridges, hips and valleys. Lines join at their ends and on each other. Hold Shift to switch that off. Then click **Build roof**. Where the scan shows part of a slope, its pitch and height come from there. The other slopes get the same pitch and eaves height, and meet along the lines you drew. Corners can move by up to 500 mm to where the slopes really meet. Without any scanned slope, the pitch and height of the old roof are used.
 
 Use a picture taken from straight above. Tall roofs lean outwards in ordinary aerial photos, so gutters fit better than ridges for lining up. The picture stays in the job folder on your computer and is not part of saved examples. Check that you may use it: Google's terms, for example, forbid making 3D models from its imagery.
 
@@ -140,8 +143,8 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating, curves included, were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. After it was corrected, a second run made 140 walls, 31 ceilings and soffits and 21 roofs, and none of the roofs had to be made in another way. One roof stopped short of its ridge there. That is corrected too, but not run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
-- **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The rebuilt roof had the same ridge height as before, within 20 mm. No real aerial photo has been tried.
+- **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The roof built from traced lines had the same ridge height as before, within 20 mm. The automatic layout was run on eight houses in an open aerial photo of Auckland (LINZ, CC BY 4.0) with made-up walls: on seven it kept the right layout it was given, and on the eighth it found the gables that were missing from it. Where a step in the roof was left out of the walls, it stayed missing. With the scan of the real house and one real picture, it gave two separate pyramid roofs with low roofs beside them, as the picture shows, also when the picture was up to 600 mm out of place.
 - **Survey drawing:** made-up drawings, some up to 800 mm out of place and turned with the building. On the scan of the real house, with a made-up outline 700 mm out of place, it was put back within 10 mm. Reading a drawing was run with a stand-in for Revit. No real survey has been tried.
-- **Not confirmed in Revit:** reading a survey drawing, roofs built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
+- **Not confirmed in Revit:** reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.

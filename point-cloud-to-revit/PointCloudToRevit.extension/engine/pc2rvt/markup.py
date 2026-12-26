@@ -7,6 +7,7 @@ edited.json, which Create uses in place of result.json. It only answers this com
 and only a page that knows its token. It stops when the page has been closed for a while.
 """
 
+import base64
 import functools
 import json
 import math
@@ -20,6 +21,9 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import numpy as np
+
+from .aerial import Picture, arrange
 from .curves import line_of
 from .job import load_scan
 from .rooflines import rebuild, scanned_slopes
@@ -122,6 +126,20 @@ def keep_picture(folder, aerial):
     write(folder, "aerial.json", {k: aerial[k] for k in ("image", "w", "h", "turn", "at", "lined_up")})
 
 
+def lay_out(server, storeys, roofs, picture):
+    """New roofs in the layout that the aerial picture shows."""
+    size = picture["height"], picture["width"], 3
+    pixels = np.frombuffer(base64.b64decode(picture["pixels"]), np.uint8)
+    if min(size) < 3 or pixels.size != math.prod(size):
+        raise ValueError("the picture is damaged")
+    seen = Picture(pixels.reshape(size), picture["origin"], picture["cell"])
+    slopes = server.slopes()
+    with server.looking:
+        answer = arrange(slopes, storeys, roofs, seen)
+        server.seen = time.monotonic()
+    return answer
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -204,6 +222,8 @@ class _Handler(BaseHTTPRequestHandler):
                 answer = {}
             elif self.path == "/roof":
                 answer = rebuild(self.server.slopes(), **json.loads(body))
+            elif self.path == "/layout":
+                answer = lay_out(self.server, **json.loads(body))
             elif self.path == "/wall":
                 answer = trace_wall(self.server.scan, **json.loads(body))
             elif self.path == "/stroke":
