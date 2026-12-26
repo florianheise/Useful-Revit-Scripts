@@ -105,7 +105,10 @@ class WallFamily(object):
         if forms.Count:
             self.doc.Delete(forms)
         # What is left of the template's frame, such as "Frame Width", no longer does anything.
+        self.sill = self._find_sill(width_key, height_key)
         for parameter in list(self.fm.Parameters):
+            if self.sill is not None and parameter.Id == self.sill.Id:
+                continue
             own = parameter.Definition.BuiltInParameter == DB.BuiltInParameter.INVALID
             if own and not parameter.IsShared and parameter.StorageType == DB.StorageType.Double:
                 step = DB.SubTransaction(self.doc)
@@ -125,6 +128,37 @@ class WallFamily(object):
         self.fm.Set(self.height, height / FEET)
         self.doc.Regenerate()
         self._find_edges(width / FEET)
+
+    def _find_sill(self, *others):
+        """The parameter for the height of the opening above the floor, or None if there is none, as for doors.
+
+        Its name depends on the language, so it is found by the upright dimension that it drives.
+        """
+        for dimension in DB.FilteredElementCollector(self.doc).OfClass(DB.Dimension):
+            try:
+                label = dimension.FamilyLabel
+                line = dimension.Curve
+            except Exception:  # not every dimension can have a label
+                continue
+            if label is None or not isinstance(line, DB.Line) or abs(line.Direction.Z) < 0.999:
+                continue
+            if label.Definition.BuiltInParameter not in others + (DB.BuiltInParameter.FAMILY_HEIGHT_PARAM,):
+                return label
+        for parameter in self.fm.Parameters:
+            if parameter.Definition.Name == "Default Sill Height":
+                return parameter
+        return None
+
+    def set_sill(self, metres):
+        """Set how high the opening starts above the floor. Raises ValueError if the template has no such size."""
+        if self.sill is None:
+            raise ValueError("This family template has no sill height. Choose the one for windows.")
+
+        def change():
+            self.fm.Set(self.sill, metres / FEET)
+            self.doc.Regenerate()
+
+        in_transaction(self.doc, "Sill", change)
 
     def _built_in(self, *keys):
         for key in keys:
@@ -413,7 +447,7 @@ class WallFamily(object):
         transaction = DB.Transaction(self.doc, "Check")
         transaction.Start()
         try:
-            for parameter in (self.width, self.height):
+            for parameter in (self.width, self.height) + (() if self.sill is None else (self.sill,)):
                 self.fm.Set(parameter, self.value(parameter) + FLEX / FEET)
             self.doc.Regenerate()
             for name, solid, sides, bottom, top in self._boxes:

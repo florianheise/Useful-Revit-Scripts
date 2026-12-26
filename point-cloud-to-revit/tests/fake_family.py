@@ -1,4 +1,4 @@
-"""A small stand-in for Revit's family editor, to test the door family without Revit.
+"""A small stand-in for Revit's family editor, to test door and window families without Revit.
 
 It keeps the constraints that the add-on asks for and applies them on Regenerate. What is not
 tied to anything stays where it was drawn, as in Revit. It cannot show what Revit refuses.
@@ -54,6 +54,7 @@ class FamilyParameter(object):
     def __init__(self, name, key=None, value=None):
         self.Definition = Thing(Name=name, BuiltInParameter=key or "BuiltInParameter.INVALID")
         self.value, self.formula, self.IsShared, self.StorageType = value, None, False, "StorageType.Double"
+        self.Id = self
 
 
 class ReferencePlane(object):
@@ -117,7 +118,13 @@ class Line(object):
             raise ValueError("The line is too short.")
 
     CreateBound = classmethod(lambda cls, a, b: cls(a, b))
-    Direction = property(lambda self: XYZ(1, 0, 0))
+
+    @property
+    def Direction(self):
+        d = self.b.X - self.a.X, self.b.Y - self.a.Y, self.b.Z - self.a.Z
+        size = sum(v * v for v in d) ** 0.5
+        return XYZ(*[v / size for v in d])
+
 
     def Evaluate(self, at, part):
         return XYZ((self.a.X + self.b.X) / 2, self.a.Y, 0)
@@ -138,12 +145,12 @@ class Arc(object):
 
 
 class Manager(object):
-    def __init__(self, document):
+    def __init__(self, document, kind="DOOR"):
         self.document, self.CurrentType = document, None
         self.Parameters = List(
             [
-                FamilyParameter("Width", "BuiltInParameter.DOOR_WIDTH", 3.0),
-                FamilyParameter("Height", "BuiltInParameter.DOOR_HEIGHT", 7.0),
+                FamilyParameter("Width", "BuiltInParameter.{}_WIDTH".format(kind), 3.0),
+                FamilyParameter("Height", "BuiltInParameter.{}_HEIGHT".format(kind), 7.0),
                 FamilyParameter("Frame Width", None, 0.25),
             ]
         )
@@ -283,14 +290,21 @@ class Family(object):
 
 
 class Document(object):
-    """A family document made from a door template, or an empty project."""
+    """A family document made from a door or window template, or an empty project."""
 
-    def __init__(self, outside=0.25, inside=-0.25, ties=True):
+    def __init__(self, outside=0.25, inside=-0.25, ties=True, kind="DOOR"):
         old = GenericForm([XYZ(0, 0), XYZ(1, 1)], 1.0)
         self.ties, self.closed, self.saved = ties, False, None
         self.sides = [ReferencePlane("x", -1.5), ReferencePlane("x", 1.5)]
         self.elements = [Wall(outside, inside), ViewPlan(), ReferencePlane("x", 0.0), old] + self.sides
-        self.FamilyManager, self.FamilyCreate = Manager(self), Factory(self)
+        self.FamilyManager, self.FamilyCreate = Manager(self, kind), Factory(self)
+        if kind == "WINDOW":
+            # The template has a dimension from the floor to the opening, whatever its name in this language.
+            sill = FamilyParameter("Hauteur d'appui", None, 3.0)
+            self.FamilyManager.Parameters.append(sill)
+            upright = Dimension(3.0, None)
+            upright.FamilyLabel, upright.Curve = sill, Line(XYZ(0, 0, 0), XYZ(0, 0, 3))
+            self.elements.append(upright)
         self.OwnerFamily = Thing(FamilyCategory=Thing(SubCategories=[]))
 
     def Delete(self, ids):
@@ -367,7 +381,7 @@ def install():
         "SpecTypeId GraphicsStyleType FamilyElementVisibilityType FailureSeverity FailureProcessingResult"
     ).split():
         setattr(db, name, Names(name))
-    for kind in (XYZ, ReferencePlane, PlanarFace, Solid, Line, Arc, Wall, ViewPlan, GenericForm, Family, FamilyParameter):
+    for kind in (XYZ, ReferencePlane, PlanarFace, Solid, Line, Arc, Wall, ViewPlan, GenericForm, Family, FamilyParameter, Dimension):
         setattr(db, kind.__name__, kind)
     db.FilteredElementCollector, db.Transaction, db.SubTransaction = Collector, Step, Step
     db.CurveArray = db.CurveArrArray = db.ReferenceArray = List
