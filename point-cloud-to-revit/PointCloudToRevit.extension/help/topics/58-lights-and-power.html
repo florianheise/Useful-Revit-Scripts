@@ -1,0 +1,24 @@
+<!--
+title: Lights and power
+group: Tools
+buttons: Fittings.panel/Lights and power.pushbutton
+-->
+<p>Finds lights, switches and power outlets in the scan, and places them on the walls and ceilings of the model.</p>
+<p class="untested">New: this button has not been run in Revit yet.</p>
+<ol class="steps">
+<li>Run <a href="#detect">Detect</a> and <a href="#create">Create</a> first. The search follows the walls and ceilings they gave you.</li>
+<li>To search one room, open a 3D view and set its section box around it. Without a section box the whole building is searched, which can take long. Try one room first.</li>
+<li>Click <b>Lights and power</b>. A page with a plan and a picture of each item opens in your browser.</li>
+<li>In Revit, tick the items to place. Doubtful ones are not ticked.</li>
+<li>In the next list, tick any switch that is really an outlet, or the other way round. Close the list if all are right.</li>
+<li>Choose your own face-based type for each kind, or let the add-on make simple families at the scanned size.</li>
+</ol>
+<h2>What to look out for</h2>
+<ul>
+<li>A switch stands only 5 to 10 mm off the wall. The scan needs a point at least every 10 mm there. The page says on how many walls it is too coarse.</li>
+<li>Smoke alarms, vents and hatches can look like lights. Check the pictures.</li>
+<li>Single and double outlets have the same plate, so they are not told apart.</li>
+<li>Wall lights, track lights and lights on sloping ceilings are not found. Plates behind furniture or on curved walls are missed.</li>
+</ul>
+<p>One undo removes everything that was placed. If you run it again, what is there already is left out.</p>
+<p>If Revit's template <b>Metric Generic Model face based.rft</b> is not found, you are asked for it.</p>
