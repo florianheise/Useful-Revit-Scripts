@@ -54,6 +54,23 @@ The picture only tells where the edges are. Where the scan shows part of a slope
 
 Use a picture taken from straight above. Tall roofs lean outwards in ordinary aerial photos, so gutters fit better than ridges for lining up. The picture stays in the job folder on your computer and is not part of saved examples. Check that you may use it: Google's terms, for example, forbid making 3D models from its imagery.
 
+## Use a survey drawing
+
+If a survey (DWG) is linked into the model, Detect can use it where the scan has gaps.
+
+1. Link the drawing where it belongs, on the point cloud. It must sit in this model, not in another linked Revit file.
+2. Click **Detect** and choose the drawing.
+3. Tick the layers that show the outline of the building or its walls, then the layers that show roof edges. Likely ones are ticked for you, and your choice is remembered for that drawing.
+
+The scan always takes priority:
+
+- **Position:** Detect compares the outline with the scanned walls and moves it by up to 1.5 m if that clearly fits better. It does this for its own use only and does not touch the link. A drawing that is turned, or that does not fit, is left out, and the preview says so.
+- **Walls:** where the outline runs along the rooms and no wall was scanned, a wall is added on the lowest level. The outline is taken as its outside face. These walls have a confidence of 0.5 or less, and their Comments say "Survey drawing, not scanned". Curved outlines are not made into walls.
+- **Roof:** closed roof lines replace the guessed slopes. Pitch and height come from the scan. Heights in the drawing are used only if at least three points agree with the scan. If the lines do not fit the scanned slopes, the roof stays as the scan shows it.
+- **Thickness:** if opposite walls were scanned from inside only, the preview says how thick the drawing suggests they are.
+
+The preview and the Mark up page show the lines. New walls and edges snap to them, and **Add the lines of the survey** under Roofs copies them so that you can correct them before building the roof. Text in the drawing, such as spot heights, cannot be read. Examples do not keep the drawing or its name.
+
 ## Save examples
 
 **Save example** stores a corrected building in a folder that you pick, to test the detection against. It saves the scan next to the correct walls, floors, ceilings, roofs and openings, taken from the finished Revit model or from your marked-up plan. The files do not contain the name of the model, but they do hold the scan of the building, so treat them as private.
@@ -81,7 +98,7 @@ It gives a first draft to check, not a finished model.
 - **Rooms at another height:** rooms with a floor at least 80 mm above or below the main one, such as a sunken garage, get their own floor and walls, even without a level there. If you drew a level at that height, they go on it.
 - **Two levels close together:** each scanned floor is used once. If no separate floor is found for a level, the preview says so.
 - **Floors:** they fill rooms that walls close off, up to the outside faces of the walls. Two floors meet in the middle of the wall between them. Terraces are left out. Edges are long and straight: small jogs are evened out, gaps under a metre wide are closed, and floors side by side share their edge.
-- **Pitched roofs:** they are completed the way roofs are built, even if only some slopes were scanned. The eaves run level, at the scanned height and overhang. The roof covers the rooms below it, and porches and balconies whose soffit was scanned, with one pitch, and its slopes meet in ridges, hips and valleys. An end becomes a gable or a hip, whichever fits the scan better. If the scan of a slope runs on above the ridge that the rooms alone would give, the roof is made larger until it reaches that ridge.
+- **Pitched roofs:** they are completed the way roofs are built, even if only some slopes were scanned. The eaves run level, at the scanned height and overhang. The roof covers the rooms below it, and porches and balconies whose soffit was scanned, with one pitch, and its slopes meet in ridges, hips and valleys. An end becomes a gable or a hip, whichever fits the scan better. If the scan of a slope runs on above the ridge that the rooms alone would give, the roof is made larger until it reaches that ridge. If the lowest tiles were not scanned well, the roof goes on down to the gutter in line with them, up to 1 m further.
 - Parts that were hardly scanned are dashed in the preview, and their Comments in Revit say "assumed". Check these. If the scan does not fit such a roof, for example with mixed pitches or dormers, only the slopes that were scanned are made, with straightened edges.
 - A pitched roof is only completed if at least one slope of it was scanned from outside. A storey with no scanned slope takes the pitch from the rest of the building.
 - **Flat and low-pitched roofs, and sloping ceilings:** each plane becomes its own roof, square to the walls. Rooflights are filled in. Planes under 6 m² are skipped.
@@ -124,6 +141,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. After it was corrected, a second run made 140 walls, 31 ceilings and soffits and 21 roofs, and none of the roofs had to be made in another way. One roof stopped short of its ridge there. That is corrected too, but not run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
 - **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The rebuilt roof had the same ridge height as before, within 20 mm. No real aerial photo has been tried.
-- **Not confirmed in Revit:** roofs built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
+- **Survey drawing:** made-up drawings, some up to 800 mm out of place and turned with the building. On the scan of the real house, with a made-up outline 700 mm out of place, it was put back within 10 mm. Reading a drawing was run with a stand-in for Revit. No real survey has been tried.
+- **Not confirmed in Revit:** reading a survey drawing, roofs built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.

@@ -55,6 +55,10 @@ def read_settings():
         return {}
 
 
+def keep_settings(**changes):
+    write_json(os.path.join(HOME, "settings.json"), dict(read_settings(), **changes))
+
+
 def latest_result(document_key, corrected=True):
     """(folder, result) of the newest finished job for this model, or None.
 

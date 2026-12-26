@@ -3,10 +3,13 @@ import random
 import pytest
 
 from pc2rvt_addin.plan import (
+    ROOF_WORDS,
+    WALL_WORDS,
     clean_loop,
     column_outline,
     decimals,
     fraction_inside,
+    guess_layers,
     height_groups,
     nearest,
     round_size,
@@ -113,3 +116,9 @@ def test_whole_numbers_from_the_browser_become_decimals():
     assert [type(v) for v in [wall["confidence"]] + wall["start"]] == [float] * 3
     assert [type(v) for v in wall["under_roof"]] == [int] * 2
     assert wall["thickness_measured"] is True and decimals(data)["engine"] == "1"
+
+
+def test_survey_layers_are_guessed_from_their_names():
+    names = ["BUILDING", "Bldg Text", "RETAINING WALL", "V-ROOF-GUTTER", "RIDGE", "Roof Heights", "FENCE", "TREE"]
+    assert guess_layers(names, WALL_WORDS) == ["BUILDING"]
+    assert guess_layers(names, ROOF_WORDS) == ["V-ROOF-GUTTER", "RIDGE"]

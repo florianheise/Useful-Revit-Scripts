@@ -143,10 +143,12 @@ def save_example(job, library):
     """Returns the folder of the example. Saving a job again replaces its example."""
     points = load_scan(os.path.join(job, "scan.npz"))
     detected = read_json(job, "result.json")
+    detected.pop("survey", None)  # examples hold no names of drawings, and are scored without them
     if os.path.isfile(os.path.join(job, "model.json")):
         final, source = from_model(read_json(job, "model.json"), points, detected), "model"
     else:
         final, source = read_json(job, "edited.json"), "markup"
+    final.pop("survey", None)
     if not any(storey["walls"] for storey in final["storeys"]):
         raise ValueError("There are no walls inside the scanned area, so there is nothing to learn from.")
 

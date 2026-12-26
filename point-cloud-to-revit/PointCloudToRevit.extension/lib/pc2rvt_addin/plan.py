@@ -231,3 +231,18 @@ def decimals(value):
     if isinstance(value, int) and not isinstance(value, bool):
         return float(value)
     return value
+
+
+WALL_WORDS = ("wall", "build", "bldg", "house", "dwelling", "residence", "brick", "outline")
+ROOF_WORDS = ("roof", "gutter", "eave", "ridge", "hip", "valley", "fascia", "parapet")
+OTHER_WORDS = ("retain", "text", "height", "level", "dim", "hatch", "fence", "contour", "bound")
+
+
+def guess_layers(names, words):
+    """Layers of a survey drawing that by their names show the walls, or the roof."""
+    picked = []
+    for name in names:
+        plain = name.lower()
+        if any(word in plain for word in words) and not any(word in plain for word in OTHER_WORDS):
+            picked.append(name)
+    return picked

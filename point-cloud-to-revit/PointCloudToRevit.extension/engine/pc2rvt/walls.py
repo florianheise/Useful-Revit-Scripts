@@ -43,6 +43,7 @@ class Wall:
     base: float | None = None  # set when it starts below its storey's floor
     top: float | None = None  # set when it stops at the foot of the wall above
     openings: list = field(default_factory=list)
+    surveyed: bool = False  # comes from a survey drawing, not from the scan
 
     arc: Arc | None = None  # the centre line of a curved wall, from start to end
 

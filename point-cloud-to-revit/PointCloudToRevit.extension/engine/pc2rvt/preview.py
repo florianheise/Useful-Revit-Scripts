@@ -25,8 +25,11 @@ table{border-collapse:collapse;margin:12px 0 32px}td,th{padding:3px 14px 3px 0;t
 <span style="border:2px solid #7a3ea8;background:#fff;box-sizing:border-box"></span>door or other opening from the floor
 <span style="border:2px solid #0e8fb3;background:#c9eef7;box-sizing:border-box"></span>window
 <span style="background:#1d2733"></span>column. Hold the pointer over one to see its size.<br>
-Dashed walls were scanned from one side, so their thickness is assumed. Grey is the scan.</p>
+%sDashed walls were scanned from one side, so their thickness is assumed. Grey is the scan.</p>
 %s"""
+
+SURVEY = '''<span style="background:#d0006f;height:4px;vertical-align:4px;margin-left:0"></span>lines from the survey drawing %s<br>
+'''
 
 
 def _png(gray):
@@ -96,8 +99,8 @@ def write_plans(path, points, result):
         json.dump(plans, f)
 
 
-def _plan(points, storey):
-    return _drawing(_cut(points, storey), storey["floors"], storey["walls"], [], storey["columns"])
+def _plan(points, storey, survey):
+    return _drawing(_cut(points, storey), storey["floors"], storey["walls"], [], storey["columns"], survey=survey)
 
 
 HARDLY_SEEN = 0.1  # share of a roof below which it counts as assumed
@@ -110,7 +113,7 @@ def _strip(line, low, high, half):
     return np.vstack([line.at(t, half), line.at(t[::-1], -half)])
 
 
-def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
+def _drawing(band, floors, walls, roofs, columns=(), ceilings=(), survey=()):
     if not len(band):
         return ""
     png, low, size = _raster(band)
@@ -132,12 +135,13 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
         line, half = line_of(wall), wall["thickness"] / 2
         c = wall["confidence"]
         colour = "#1c7c54" if c >= 0.75 else "#d98200" if c >= 0.5 else "#c62f2f"
-        label = "%s %d: %.0f mm%s, confidence %.2f" % (
+        label = "%s %d: %.0f mm%s, confidence %.2f%s" % (
             "Curved wall, radius %.2f m," % line.radius if wall.get("middle") else "Wall",
             number,
             wall["thickness"] * 1000,
             "" if wall["thickness_measured"] else " (assumed)",
             c,
+            ", from the survey drawing" if wall.get("surveyed") else "",
         )
         parts.append(
             '<polygon points="%s" fill="%s" fill-opacity=".45" stroke="%s" stroke-width=".03"%s><title>%s</title></polygon>'
@@ -220,6 +224,9 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
                 '<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="#b85200" stroke-width=".06"/>'
                 '<circle cx="%s" cy="%s" r=".12" fill="#b85200"/>' % (x0, y0, x1, y1, x1, y1)
             )
+    for a, b in survey:
+        (x0, y0), (x1, y1) = xy(a).split(","), xy(b).split(",")
+        parts.append('<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="#d0006f" stroke-width=".035"/>' % (x0, y0, x1, y1))
     return "".join(parts) + "</svg>"
 
 
@@ -248,7 +255,7 @@ def _ceiling_section(points, storey):
     )
 
 
-def _roof_section(points, roofs):
+def _roof_section(points, roofs, survey):
     rows = "".join(
         "<tr><td>%d<td>%.1f&deg;<td>%.3f m<td>%s<td>%s<td>%.0f%%"
         % (
@@ -265,11 +272,12 @@ def _roof_section(points, roofs):
         "<h2>Roofs</h2><p>Each line runs downhill to its dot. Dashed parts were hardly scanned. They follow from "
         "the other slopes, the walls and how roofs are usually built.</p>%s<table><tr><th>Roof<th>Slope"
         "<th>Lowest point<th>Scanned from<th>Thickness<th>Seen in the scan%s</table>"
-        % (_drawing(points[:, :2], [], [], roofs), rows)
+        % (_drawing(points[:, :2], [], [], roofs, survey=survey), rows)
     )
 
 
 def write_preview(path, points, result):
+    survey = result.get("survey") or {"walls": (), "roof": ()}
     body = ["<p>%s</p>" % html.escape(w) for w in result["warnings"]]
     for number, storey in enumerate(result["storeys"], 1):
         slab = storey["slab_thickness"]
@@ -279,7 +287,7 @@ def write_preview(path, points, result):
             % (
                 "Room off the main level," if storey["annex"] else "Level",
                 number,
-                _plan(points, storey),
+                _plan(points, storey, survey["walls"]),
                 storey["elevation"],
                 storey["height"],
                 "%.0f mm" % (slab * 1000) if slab else "not measured",
@@ -296,6 +304,7 @@ def write_preview(path, points, result):
             )
         )
     if result["roofs"]:
-        body.append(_roof_section(points, result["roofs"]))
+        body.append(_roof_section(points, result["roofs"], survey["roof"]))
     with open(path, "w", encoding="utf-8") as f:
-        f.write(PAGE % "\n".join(body))
+        key = SURVEY % html.escape(survey["name"]) if "name" in survey else ""
+        f.write(PAGE % (key, "\n".join(body)))

@@ -328,7 +328,8 @@ def build(
                     continue
                 _comment(
                     created,
-                    "Point cloud: {:.0f} mm {}, confidence {:.2f}".format(
+                    "{}: {:.0f} mm {}, confidence {:.2f}".format(
+                        "Survey drawing, not scanned" if wall.get("surveyed") else "Point cloud",
                         wall["thickness"] * 1000,
                         "measured" if wall["thickness_measured"] else "assumed",
                         wall["confidence"],

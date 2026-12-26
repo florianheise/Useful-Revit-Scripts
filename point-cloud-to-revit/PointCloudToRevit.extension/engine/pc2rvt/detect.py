@@ -8,7 +8,7 @@ from scipy import ndimage
 from . import __version__
 from .ceilings import ceilings_of_all, tidy_ceilings
 from .columns import find_columns
-from .framing import complete
+from .framing import PITCHED, complete
 from .geometry import surface_density, thin
 from .annexes import find_annexes, fit_to_rooms, keep_enclosed, other_floors, room_at
 from .levels import (
@@ -26,6 +26,7 @@ from .curves import neat
 from .roofs import find_planes, find_roofs
 from .rooms import FLOOR_STEP, Rooms, closed_rooms
 from .settings import Settings
+from .survey import Survey
 from .soffits import roof_there, soffits_of_all, without_soffits
 from .tidy import tidy_floors
 from .walls import drop_repeats, find_walls, main_axis, straight_pieces, wall_arcs
@@ -36,10 +37,11 @@ MIN_ENCLOSURE = 0.55  # share of a room's edge that must have a wall
 SMALL_STEP = 0.15  # walls simply reach down to a floor that is less than this lower
 
 
-def detect(points, settings=None, log=lambda message: None, levels=None):
+def detect(points, settings=None, log=lambda message: None, levels=None, survey=None):
     """Find storeys, floors, walls, openings, columns, ceilings and roofs in an N x 3 array of points, in metres.
 
     levels: elevations to use for the storeys. By default they are found.
+    survey: lines of a survey drawing, see job.py and survey.py.
     """
     settings = settings or Settings()
     points = np.asarray(points, float)
@@ -51,6 +53,8 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     shift = np.floor(points.min(axis=0))
     points = points - shift
     points = thin(points, settings.spacing)
+    if survey:
+        survey = Survey.read(survey, shift, points.min(axis=0), points.max(axis=0))
     log("%d points after thinning to %d mm" % (len(points), settings.spacing * 1000))
     if not settings.density:
         settings = replace(settings, density=surface_density(points))
@@ -73,6 +77,10 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     walls_of = [
         find_walls(points, storey, rooms, settings, roofs) for storey, rooms in zip(storeys, maps)
     ]
+    if survey and storeys:
+        # A survey shows where the walls stand on the ground, so not those of the storeys above.
+        survey.place(walls_of[0], maps[0])
+        survey.missing_walls(walls_of[0], maps[0], settings.default_wall_thickness)
     labels = [closed_rooms(rooms, walls)[0] for rooms, walls in zip(maps, walls_of)]
     closed = [label > 0 for label in labels]
     mains = list(storeys)
@@ -112,6 +120,8 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             # The search from the main floor covers parts of that storey already.
             rooms = Rooms(points, annex, grid, settings, roofs)
             found = find_walls(points, annex, rooms, settings, roofs)
+            if survey and annex.floor.z < mains[0].floor.z + SPLIT_LEVEL:
+                survey.missing_walls(found, rooms, settings.default_wall_thickness)
         # Ground under a deck or carport looks like a room too, but walls do not
         # surround it. It only has those of the house beside it.
         around = [w for s, ws in zip(storeys, walls_of) if s is not annex for w in ws] + found
@@ -174,7 +184,10 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     ceilings_of = tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, beside, axis, grid)
     roofs = find_roofs(points, storeys, grid, settings, planes, axis)
     soffits_of = soffits_of_all(points, storeys, walls_of, floors_of, ceilings_of, beside, axis, grid)
+    scanned = list({id(r.plane): r.plane for r in roofs if r.scanned_face == "top" and r.plane.slope > PITCHED}.values())
     roofs = complete(roofs, points, storeys, beside, floors_of, ceilings_of, axis, soffits_of)
+    if survey:
+        roofs = survey.shape_roofs(roofs, scanned, points, axis)
     roofs = without_soffits(roofs, soffits_of)
     for ceilings, soffits in zip(ceilings_of, soffits_of):
         ceilings += [s for s in soffits if not roof_there(s, roofs)]
@@ -193,6 +206,16 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
         "roofs": [describe(roof, shift) for roof in roofs],
         "warnings": [],
     }
+    if survey:
+        added = sum(w.surveyed for walls in walls_of for w in walls)
+        if added:
+            survey.notes.append(
+                "%d wall(s) were not scanned and come from %s. Their thickness is assumed." % (added, survey.name)
+            )
+        result["survey"] = survey.describe(shift)
+        result["warnings"] += survey.notes
+        for note in survey.notes:
+            log(note)
     for level, main in missing:
         result["warnings"].append(
             "No separate floor was found at the chosen level %.2f m, so its walls are on "
@@ -242,7 +265,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                 "Level %d: no ceiling was found, so wall height comes from the highest "
                 "points above the floor." % number
             )
-        one_sided = sum(not w.two_sided for w in walls)
+        one_sided = sum(not w.two_sided and not w.surveyed for w in walls)
         if one_sided:
             result["warnings"].append(
                 "Level %d: %d wall(s) were scanned from one side only, so their thickness "
@@ -275,6 +298,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                         "thickness_measured": w.two_sided,
                         "coverage": round(w.coverage, 2),
                         "confidence": w.confidence,
+                        "surveyed": w.surveyed,
                         "base": float(foot(w, storey) + shift[2]),
                         "height": round(wall_height(w, storey, roofs, maps), 3),
                         "under_roof": under_roof(w, storey, roofs),

@@ -25,6 +25,7 @@ class Plane:
     b: float
     c: float
     points: np.ndarray = field(repr=False)
+    gutter: float | None = None  # height of a gutter seen further down the slope, see framing.py
 
     @property
     def slope(self):
@@ -268,7 +269,7 @@ def find_roofs(points, storeys, floor_grid, settings, planes=None, axis=None):
         if _is_level(plane) and _is_floor(plane, storeys):
             continue
         room = _room_beneath(plane, cells, around, storeys, floor_grid)
-        if i in thickness:
+        if i in thickness or _ceiling_beneath(plane, cells, around, storeys, points):
             face = "top"
         elif room:
             # A flat ceiling with nothing scanned above it says nothing about the roof.
@@ -305,6 +306,25 @@ def _room_beneath(plane, cells, around, storeys, floor_grid):
         hidden = storey.ceiling_found & (storey.ceiling_z < z - 0.06)
         seen |= over_floor & (z > storey.floor.z + 0.5) & ~hidden
     return seen.mean() > 0.4
+
+
+def _ceiling_beneath(plane, cells, around, storeys, points):
+    """True if something level hides most of the plane from the floor, such as the ceiling of a garage."""
+    if _is_level(plane):
+        return False
+    floors = [s.floor.z for s in storeys if s.floor.z < plane.points[:, 2].min() - 1.5]
+    if not floors:
+        return False
+    here = around.grid.sample(cells, points[:, :2])
+    spots = points[here]
+    spots = spots[(spots[:, 2] > max(floors) + 1.9) & (spots[:, 2] < plane.z(spots) - 0.25)]
+    if not len(spots):
+        return False
+    # Walls and shelves are at every height, a ceiling is at one.
+    count, edges = np.histogram(spots[:, 2], np.arange(spots[:, 2].min(), spots[:, 2].max() + 0.1, 0.05))
+    peak = edges[count.argmax()]
+    level = np.abs(spots[:, 2] - peak - 0.025) < 0.06
+    return around.grid.mask(spots[level, :2]).sum() > 0.4 * cells.sum()
 
 
 def _open_beneath(plane, cells, around, storeys, floor_grid):

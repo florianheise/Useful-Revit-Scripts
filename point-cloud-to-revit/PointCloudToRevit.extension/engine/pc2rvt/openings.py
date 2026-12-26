@@ -45,6 +45,8 @@ def add_openings(points, walls, foot_of):
     was found just past its end.
     """
     for wall in walls:
+        if wall.surveyed:
+            continue  # nothing was scanned there
         base, height = foot_of(wall)
         kept = []
         for opening in find_openings(points, wall, base, height):

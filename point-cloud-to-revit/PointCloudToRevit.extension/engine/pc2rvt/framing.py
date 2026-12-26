@@ -25,6 +25,7 @@ MAX_BAY = 4.0  # wider bays and recesses have a roof of their own shape
 AGREE = 0.15  # metres between the scan and the framed roof
 ENOUGH = 0.8  # share of the scanned slopes that must agree
 CUT_OFF = 2.0  # what it costs to leave out a square metre of a scanned slope above the ridge
+GUTTER = 1.0  # how far beyond the last scanned tiles a gutter is looked for
 PORCH = 0.5  # the roof reaches this far past the walls, so only wider soffits make it larger
 
 
@@ -105,6 +106,43 @@ def _evidence(planes, outline):
     return found
 
 
+def _gutter(plane, points):
+    """Height of a gutter in line with the slope but below where the scan of it ends, or None.
+
+    The lowest tiles often lie out of line with the rest, or are covered with leaves, so the
+    plane ends early. The edge of the gutter is then the next thing that lies in line with it.
+    """
+    down = -np.array([plane.a, plane.b]) / plane.slope
+    along = np.array([-down[1], down[0]])
+    own_t, own_v = plane.points[:, :2] @ down, plane.points[:, :2] @ along
+    end = np.percentile(own_t, 99.5)
+    # Only as wide as the slope is down there.
+    bottom = own_v[own_t > end - 0.5]
+    low, high = np.percentile(bottom, [2, 98])
+    if high - low < 1.0:
+        return None
+    t, v = points[:, :2] @ down - end, points[:, :2] @ along
+    here = (t > 0.1) & (t < GUTTER) & (v > low) & (v < high)
+    t, v, off = t[here], v[here], points[here, 2] - plane.z(points[here, :2])
+    step = 0.05
+    shape = (int(np.ceil(GUTTER / step)), int(np.ceil((high - low) / 0.25)))
+
+    def share(chosen):
+        """Part of the width in which there is something, for each distance down the slope."""
+        seen = np.zeros(shape, bool)
+        seen[(t[chosen] / step).astype(int), ((v[chosen] - low) / 0.25).astype(int).clip(0, shape[1] - 1)] = True
+        return seen.mean(axis=1)
+
+    # What rises above the slope is a wall or another roof.
+    edge = (share(np.abs(off) < 0.07) > 0.5) & (share((off > 0.15) & (off < 1.0)) < 0.3)
+    if not edge.any():
+        return None
+    # The first such row. Further down, a lower roof or a fence can lie in line too.
+    first = int(np.argmax(edge))
+    last = first + int(np.argmin(np.append(edge[first:], False))) - 1
+    return float(plane.z(down * (end + step * (last + 1)) + along * (low + high) / 2))
+
+
 def frame(outline, planes, pitch=None, eaves_z=None, gables=False, higher=()):
     """The roof over one area, or None if the scan does not fit one.
 
@@ -132,14 +170,17 @@ def frame(outline, planes, pitch=None, eaves_z=None, gables=False, higher=()):
                 # Height at the wall, and how far down and out the scan goes.
                 reach = float(np.percentile(off[beside], 99.5))
                 at_wall = float(np.median(p.points[:, 2] + p.slope * off))
-                e.low = (at_wall, reach, p.slope, len(p.points))
+                e.low = (at_wall, reach, p.slope, len(p.points), p.gutter)
     known = [e for e in edges if e.low is not None]
     if planes and not known:
         return None
     if planes:
         # The eaves are where the scan of a slope ends, unless that is well inside the wall.
         outside = [e for e in known if e.low[1] > -0.3]
-        if outside:
+        gutters = [e for e in known if e.low[4] is not None]
+        if gutters:
+            eaves_z = _middle([e.low[4] for e in gutters], [e.low[3] for e in gutters])
+        elif outside:
             # The lowest, so that every slope reaches it at or outside its wall.
             most = max(e.low[3] for e in outside)
             eaves_z = min(e.low[0] - e.low[2] * max(e.low[1], 0) for e in outside if e.low[3] > 0.2 * most)
@@ -263,7 +304,7 @@ def complete(roofs, points, storeys, groups, floors_of, ceilings_of, axis, soffi
     def turned(plane):
         a, b = turn @ [plane.a, plane.b]
         xy = plane.points[:, :2] @ turn.T
-        return Plane(float(a), float(b), plane.c, np.column_stack([xy, plane.points[:, 2]]))
+        return Plane(float(a), float(b), plane.c, np.column_stack([xy, plane.points[:, 2]]), _gutter(plane, points))
 
     planes = [turned(roof.plane) for roof in pitched]
     loops_of = [

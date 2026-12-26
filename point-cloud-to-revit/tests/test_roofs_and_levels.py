@@ -1,7 +1,11 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 import synthetic as syn
+from pc2rvt.roofs import find_roofs
+from pc2rvt.settings import Settings
 from pc2rvt.detect import detect
 from pc2rvt.geometry import polygon_area
 
@@ -182,3 +186,18 @@ def test_two_levels_on_one_floor_give_one_storey():
     assert storey["elevation"] == 0.0
     assert len(storey["walls"]) == len(syn.WALLS)
     assert any("No separate floor" in w for w in result["warnings"])
+
+
+@pytest.mark.parametrize("ceiling, face", [(True, "top"), (False, "underside")])
+def test_slope_over_a_garage_with_a_ceiling_was_seen_from_above(ceiling, face):
+    # The ground under it was scanned too, but it is not a level that was asked for.
+    rng = np.random.default_rng(5)
+    slope = syn.polygon(rng, [(0, 0, 3.0), (8, 0, 3.0), (8, 5, 5.5), (0, 5, 5.5)], 600)
+    parts = [slope, syn.level_area(rng, 0, 0, 8, 5, 0, 600)]
+    if ceiling:
+        parts.append(syn.level_area(rng, 0.2, 0.2, 7.8, 4.8, 2.6, 600))
+    points = np.vstack(parts)
+    storey = SimpleNamespace(floor=SimpleNamespace(z=0.0), ceiling_z=2.6, ceiling_found=False, seen=None)
+    grid = SimpleNamespace(sample=lambda raster, xy: np.zeros(len(xy), bool))
+    roofs = [r for r in find_roofs(points, [storey], grid, Settings()) if r.plane.slope > 0.3]
+    assert [r.scanned_face for r in roofs] == [face]

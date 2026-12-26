@@ -17,14 +17,15 @@ JOIN = 0.25  # metres. Ends this close to each other or to a line belong togethe
 SMALLEST = 0.5  # square metres of a slope
 USUAL_PITCH = 0.4  # rise over run, where neither the scan nor the old roof tells
 CELL = 0.1
-MEET, LEVEL, SCAN, PITCH, EAVES, OLD = 2.0, 3.0, 10.0, 3.0, 1.0, 0.1  # weights
+MEET, LEVEL, SCAN, SURVEY, PITCH, EAVES, OLD = 2.0, 3.0, 10.0, 4.0, 3.0, 1.0, 0.1  # weights
 SHIFT = 0.5  # metres that a corner may move to where its slopes really meet
 
 
-def rebuild(scanned, lines, roofs):
+def rebuild(scanned, lines, roofs, heights=()):
     """New roof planes for the drawn lines.
 
     scanned: what scanned_slopes gives. lines: pairs of points on plan. roofs: the present ones, as in result.json.
+    heights: surveyed points of the roof edges, if any. They count if they fit the scan, and it goes before them.
     Returns {"roofs": [...], "replaced": indexes of present roofs, "open": ends that lead nowhere}.
     """
     nodes, edges = _network(lines)
@@ -39,6 +40,12 @@ def rebuild(scanned, lines, roofs):
     spots = [_spots(nodes[loop]) for loop in faces]
     pitch, eaves = _usual(old, spots)
     planes, seen = _solve(nodes, faces, scanned, pitch, eaves)
+    known = _surveyed(nodes, faces, planes, seen, heights)
+    if known:
+        trial = _solve(nodes, faces, scanned, pitch, eaves, known)
+        # Heights that pull a slope off the scan are wrong.
+        if all(after >= 0.7 * before for after, before in zip(trial[1], seen)):
+            planes, seen = trial
     nodes = _met(nodes, faces, planes)
     made = []
     for loop, plane, share in zip(faces, planes, seen):
@@ -211,7 +218,29 @@ def scanned_slopes(points):
     return planes
 
 
-def _solve(nodes, faces, scanned, pitch, eaves):
+def _surveyed(nodes, faces, planes, seen, heights):
+    """Height of the nodes that were surveyed, or nothing if the scan does not bear them out.
+
+    Many drawings are flat, or measure heights from another zero.
+    """
+    heights = np.asarray(heights, float).reshape(-1, 3)
+    if len(heights) < 3 or np.ptp(heights[:, 2]) < 0.3:
+        return {}
+    known, off = {}, []
+    for k, node in enumerate(nodes):
+        near = heights[np.hypot(*(heights[:, :2] - node).T) < JOIN, 2]
+        if len(near) and np.ptp(near) < 0.1:
+            known[k] = float(np.median(near))
+            off += [node @ p[:2] + p[2] - known[k] for loop, p, share in zip(faces, planes, seen) if k in loop and share > 0.2]
+    if len(off) < 3 or np.ptp([known[k] for k in known]) < 0.3:
+        return {}
+    zero = float(np.median(off))
+    if np.mean(np.abs(np.array(off) - zero) < 0.15) < 0.8:
+        return {}
+    return {k: z + zero for k, z in known.items()}
+
+
+def _solve(nodes, faces, scanned, pitch, eaves, known=None):
     """([a, b, c] of every slope, share of it that was scanned)."""
     owners = {}
     for f, loop in enumerate(faces):
@@ -230,6 +259,8 @@ def _solve(nodes, faces, scanned, pitch, eaves):
         return values
 
     fixed = [(OLD * row(0, 0, 0, 0, 1), OLD * eaves)]
+    for k, z in (known or {}).items():
+        fixed += [(SURVEY * row(f, *at[k], 1), SURVEY * z) for f, loop in enumerate(faces) if k in loop]
     uphill = []
     for (a, b), of in owners.items():
         if len(of) == 2:
