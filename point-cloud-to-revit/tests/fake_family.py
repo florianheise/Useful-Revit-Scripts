@@ -13,6 +13,13 @@ class XYZ(object):
     def __init__(self, x=0.0, y=0.0, z=0.0):
         self.X, self.Y, self.Z = float(x), float(y), float(z)
 
+    def __sub__(self, other):
+        return XYZ(self.X - other.X, self.Y - other.Y, self.Z - other.Z)
+
+    def Normalize(self):
+        size = (self.X**2 + self.Y**2 + self.Z**2) ** 0.5
+        return XYZ(self.X / size, self.Y / size, self.Z / size)
+
 
 XYZ.Zero, XYZ.BasisZ = XYZ(), XYZ(0, 0, 1)
 
@@ -125,6 +132,8 @@ class Line(object):
         size = sum(v * v for v in d) ** 0.5
         return XYZ(*[v / size for v in d])
 
+    def GetEndPoint(self, end):
+        return (self.a, self.b)[end]
 
     def Evaluate(self, at, part):
         return XYZ((self.a.X + self.b.X) / 2, self.a.Y, 0)
