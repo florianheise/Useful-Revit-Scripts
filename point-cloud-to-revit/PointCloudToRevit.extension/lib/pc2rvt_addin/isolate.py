@@ -26,11 +26,12 @@ def _choose_cloud(doc):
     return names[picked]
 
 
-def read_isolated(what, spacing, longest):
+def read_isolated(what, spacing, longest=None):
     """Read the points in the section box into a new job folder, and return the folder.
 
     what names the object, such as "door". spacing is in metres between points, and longest
-    is the longest side in metres that the section box may have. The folder then holds
+    is the longest side in metres that the section box may have. Without it, any size will do,
+    and so will the whole point cloud if the user agrees. The folder then holds
     points.f32 and a job.json with "transform" and "kind". Call discard_points when done.
     Ends the script if something is missing or the user cancels.
     """
@@ -42,13 +43,24 @@ def read_isolated(what, spacing, longest):
         )
     cloud = _choose_cloud(revit.doc)
     low, high, frame, cropped = reader.region_of(revit.active_view, cloud)
-    if not cropped:
+    if not cropped and longest is None:
+        if not forms.alert(
+            "This view has no active section box, so the whole point cloud will be read. That can "
+            "take a long time on a large scan.\n\nTo read less, cancel, open a 3D view and set a "
+            "section box around the {}.".format(what),
+            ok=False,
+            yes=True,
+            no=True,
+            title="Read the whole point cloud?",
+        ):
+            script.exit()
+    elif not cropped:
         forms.alert(
             "Open a 3D view and set its section box around one {0}, then click this button again.".format(what),
             exitscript=True,
         )
     size = max(b - a for a, b in zip(low, high)) * FEET
-    if size > longest:
+    if longest is not None and size > longest:
         forms.alert(
             "The section box is {:.1f} m long. Make it smaller, up to {:.0f} m, so that it holds "
             "only one {}.".format(size, longest, what),

@@ -32,17 +32,17 @@ SURVEY = '''<span style="background:#d0006f;height:4px;vertical-align:4px;margin
 '''
 
 
-def _png(gray):
-    """Encode a 2D uint8 array as a PNG."""
-    height, width = gray.shape
-    rows = np.hstack([np.zeros((height, 1), np.uint8), gray]).tobytes()
+def _png(pixels):
+    """Encode a uint8 array as a PNG: height x width for grey, or x 3 for colour."""
+    height, width = pixels.shape[:2]
+    rows = np.hstack([np.zeros((height, 1), np.uint8), pixels.reshape(height, -1)]).tobytes()
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(
             ">I", zlib.crc32(kind + data)
         )
 
-    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, 8, 0 if pixels.ndim == 2 else 2, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", header)

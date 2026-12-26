@@ -176,6 +176,21 @@ The scan always takes priority:
 
 The preview and the Mark up page show the lines. New walls and edges snap to them, and **Add the lines of the survey** under Roofs copies them so that you can correct them before building the roof. Text in the drawing, such as spot heights, cannot be read. Examples do not keep the drawing or its name.
 
+## Make the ground
+
+**Ground** finds the ground in the scan and creates a toposolid that follows it.
+
+1. Open a 3D view and set the section box around the site. Take in the ground and the lowest storey up to its ceiling, which shows what is inside the building.
+2. Click **Ground**. A plan with contours opens in your browser. It shows what was scanned, what was filled in, and where the building is.
+3. Choose a toposolid type. Close the list instead if the plan is wrong. One undo removes the ground again.
+
+- **Left out:** rooms, roofs, cars, trees, bushes and other things that stand on the ground. The gaps are filled from the ground around them.
+- **Kept:** slopes, steps, and terraces of 10 m² or more behind retaining walls up to 2 m high. Large decks look the same in a scan, so they are kept as raised ground. Retaining walls themselves are not made. The step in the ground slopes over about 250 mm.
+- **Under the building** the ground is assumed from what lies around it, and stays at least 300 mm below the scanned floors. If you ran **Detect** before, its floors show where the building is. That is more exact, also at covered areas between walls. Otherwise the walls and ceilings in the scan are used.
+- **Accuracy:** the surface stays within 30 mm of the measured heights. On large or uneven sites 5,000 points may not be enough for that, and the plan then says how far off it is.
+- Pieces of ground that do not join become separate toposolids. The edge follows the scan or the section box, not the property boundary.
+- A second run does not replace the first toposolid, so delete that one first.
+
 ## Save examples
 
 **Save example** stores a corrected building in a folder that you pick, to test the detection against. It saves the scan next to the correct walls, floors, ceilings, roofs and openings, taken from the finished Revit model or from your marked-up plan. The files do not contain the name of the model, but they do hold the scan of the building, so treat them as private.
@@ -260,6 +275,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The roof built from traced lines had the same ridge height as before, within 20 mm. The automatic layout was run on eight houses in an open aerial photo of Auckland (LINZ, CC BY 4.0) with made-up walls: on seven it kept the right layout it was given, and on the eighth it found the gables that were missing from it. Where a step in the roof was left out of the walls, it stayed missing. With the scan of the real house and one real picture, it gave two separate pyramid roofs with low roofs beside them, as the picture shows, also when the picture was up to 600 mm out of place.
 - **Survey drawing:** made-up drawings, some up to 800 mm out of place and turned with the building. On the scan of the real house, with a made-up outline 700 mm out of place, it was put back within 10 mm. Reading a drawing was run with a stand-in for Revit. No real survey has been tried.
 - **Trees:** both buttons and their windows ran under Wine, from IronPython 3.4, with a stand-in for Revit and a made-up site under a turned and shifted scan. All three trees were found, measured, placed and exported, and none were repeated on a second run. The round trip was run the same way with a TreeID server on the same computer: trees were sent, one was named and one deleted in a simulated phone, and the right tree in the model got the name. On the thinned house scan it listed one tree, with low confidence, where one stands at the edge, and nothing inside the house.
-- **Not confirmed in Revit:** Door type, Window type, Doors and windows, Handrail type, Joinery, the tree buttons, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
+- **Ground:** made-up sites with a house on a slope, a sunken house, a terrace behind a retaining wall, a carport, a car, a bush, a tree and a shed. Away from steps, the surface came out within 100 mm of the true ground everywhere, and within 30 mm over 95% of the sloping site. On the scan of the real house, the building it found without Detect matched the floors that Detect found, apart from a covered area beside the garage. Creating it was run with a stand-in for Revit.
+- **Not confirmed in Revit:** Door type, Window type, Doors and windows, Handrail type, Joinery, creating a toposolid, the tree buttons, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder. For the tree finder, `dotnet test trees/tests`.
