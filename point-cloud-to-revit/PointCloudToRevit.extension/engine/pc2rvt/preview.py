@@ -99,6 +99,9 @@ def _plan(points, storey):
     return _drawing(_cut(points, storey), storey["floors"], storey["walls"], [], storey["columns"])
 
 
+HARDLY_SEEN = 0.1  # share of a roof below which it counts as assumed
+
+
 def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
     if not len(band):
         return ""
@@ -192,9 +195,16 @@ def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
         outline = np.array(roof["outline"])
         middle = xy(outline.mean(axis=0)).split(",")
         parts.append(
-            '<polygon points="%s" fill="#FC7D13" fill-opacity=".25" stroke="#b85200" stroke-width=".05"/>'
+            '<polygon points="%s" fill="#FC7D13" fill-opacity="%s" stroke="#b85200" stroke-width=".05"%s/>'
             '<text x="%s" y="%s" font-size=".45" text-anchor="middle">%d</text>'
-            % (" ".join(xy(p) for p in outline), middle[0], middle[1], number)
+            % (
+                " ".join(xy(p) for p in outline),
+                ".25" if roof.get("seen", 1) >= HARDLY_SEEN else ".08",
+                "" if roof.get("seen", 1) >= HARDLY_SEEN else ' stroke-dasharray=".25 .15"',
+                middle[0],
+                middle[1],
+                number,
+            )
         )
         if roof["downhill"]:
             tip = outline.mean(axis=0)[:2] + np.array(roof["downhill"]) * 1.2
@@ -234,19 +244,21 @@ def _ceiling_section(points, storey):
 
 def _roof_section(points, roofs):
     rows = "".join(
-        "<tr><td>%d<td>%.1f&deg;<td>%.3f m<td>%s<td>%s"
+        "<tr><td>%d<td>%.1f&deg;<td>%.3f m<td>%s<td>%s<td>%.0f%%"
         % (
             number,
             np.degrees(np.arctan(roof["slope"])),
             min(p[2] for p in roof["outline"]),
             "above" if roof["scanned_face"] == "top" else "below",
             "%.0f mm" % (roof["thickness"] * 1000) if roof["thickness"] else "not measured",
+            100 * roof.get("seen", 1),
         )
         for number, roof in enumerate(roofs, 1)
     )
     return (
-        "<h2>Roofs</h2><p>Each line runs downhill to its dot.</p>%s<table><tr><th>Roof<th>Slope"
-        "<th>Lowest point<th>Scanned from<th>Thickness%s</table>"
+        "<h2>Roofs</h2><p>Each line runs downhill to its dot. Dashed parts were hardly scanned. They follow from "
+        "the other slopes, the walls and how roofs are usually built.</p>%s<table><tr><th>Roof<th>Slope"
+        "<th>Lowest point<th>Scanned from<th>Thickness<th>Seen in the scan%s</table>"
         % (_drawing(points[:, :2], [], [], roofs), rows)
     )
 

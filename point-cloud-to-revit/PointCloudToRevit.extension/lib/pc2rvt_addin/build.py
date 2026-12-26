@@ -104,6 +104,10 @@ def _build_roofs(doc, roofs, roof_type, levels, report):
             "{:.0f} mm thick".format(measured * 1000) if measured else "thickness not measured",
             math.degrees(math.atan(roof["slope"])),
         )
+        if roof.get("seen", 1.0) < 0.1:
+            text = "Point cloud: roof assumed from the other slopes and the walls, slope {:.1f} degrees".format(
+                math.degrees(math.atan(roof["slope"]))
+            )
         element, real = create_roof(
             doc, number, roof, roof_type, level, lambda made: _comment(made, text), report
         )

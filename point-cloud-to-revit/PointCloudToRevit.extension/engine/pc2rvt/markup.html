@@ -56,7 +56,7 @@ const load=r=>{r=structuredClone(r);
   s.walls.forEach(w=>{w.id=next++;w.under=w.under_roof.map(k=>r.roofs[k].id);delete w.under_roof;w.openings.forEach(o=>o.id=next++)})});return r};
 const roofZ=(f,p)=>f.at[2]-f.slope*dot(f.down,sub(p,f.at));
 const pack=m=>{const r=structuredClone(m),ids=r.roofs.map(f=>f.id);
- r.roofs=r.roofs.map(f=>({outline:f.loops[0].map(p=>[...p,roofZ(f,p)]),slope:f.slope,downhill:f.slope?f.down:null,scanned_face:f.scanned_face,thickness:f.thickness}));
+ r.roofs=r.roofs.map(f=>({outline:f.loops[0].map(p=>[...p,roofZ(f,p)]),slope:f.slope,downhill:f.slope?f.down:null,scanned_face:f.scanned_face,thickness:f.thickness,seen:f.seen??1,eaves:f.eaves??null}));
  r.storeys.forEach(s=>{s.floors=s.floors.map(f=>f.loops);s.ceilings=s.ceilings.map(c=>({outline:c.loops,elevation:c.elevation,seen:c.seen}));s.columns.forEach(c=>delete c.id);
   s.walls.forEach(w=>{w.under_roof=w.under.map(i=>ids.indexOf(i)).filter(k=>k>=0);delete w.under;delete w.id;w.openings.forEach(o=>delete o.id)})});return r};
 const onRoofs=()=>tab===model.storeys.length,storey=()=>model.storeys[tab];

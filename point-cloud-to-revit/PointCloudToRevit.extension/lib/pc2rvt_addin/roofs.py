@@ -209,7 +209,11 @@ def roof_levels(doc, roofs, levels, create, report):
     With create, roofs of about the same height share a new level, unless there is one
     already. Otherwise each roof gets the closest existing level below it.
     """
-    feet = [min(p[2] for p in roof["outline"]) / FEET for roof in roofs]
+    # The slopes of one roof belong to the level of its eaves, also those that start higher up.
+    feet = [
+        (min(p[2] for p in roof["outline"]) if roof.get("eaves") is None else roof["eaves"]) / FEET
+        for roof in roofs
+    ]
     if not create:
         chosen = []
         for z in feet:
