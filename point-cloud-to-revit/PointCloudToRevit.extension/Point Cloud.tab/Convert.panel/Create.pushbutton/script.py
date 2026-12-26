@@ -10,7 +10,7 @@ output = script.get_output()
 found = jobs.latest_result(doc.PathName or doc.Title)
 if not found:
     forms.alert("Run Detect on this model first.", exitscript=True)
-folder, result = found
+folder, result = found  # with the corrections from Mark up, if there are any
 if result.get("engine") != ENGINE:
     forms.alert("The add-on has been updated. Run Detect again first.", exitscript=True)
 if not result["storeys"] and not result["roofs"]:
@@ -18,7 +18,8 @@ if not result["storeys"] and not result["roofs"]:
 
 minimum = 0.0
 walls = [w for storey in result["storeys"] for w in storey["walls"]]
-if walls:
+edited = result.get("edited", False)
+if walls and not edited:
     choices = {}
     for label, limit in (("All", 0.0), ("Confidence 0.5 or more", 0.5), ("Confidence 0.75 or more", 0.75)):
         choices["{} ({} walls)".format(label, sum(w["confidence"] >= limit for w in walls))] = limit
@@ -27,19 +28,8 @@ if walls:
         script.exit()
     minimum = choices[picked]
 
-names, types, floor, floors = [], {}, None, {None: None}
+floor, floors = None, {None: None}
 if result["storeys"]:
-    types = dict(
-        ("{} ({:.0f} mm)".format(build.type_name(t), t.Width * 304.8), t) for t in build.basic_wall_types(doc)
-    )
-    names = forms.SelectFromList.show(
-        sorted(types),
-        title="Wall types to use (closest thickness wins)",
-        multiselect=True,
-    )
-    if not names:
-        script.exit()
-
     floors = dict((build.type_name(t), t) for t in build.floor_types(doc))
     floor = forms.SelectFromList.show(sorted(floors), title="Floor type")
     if not floor:
@@ -70,7 +60,19 @@ if count:
         script.exit()
     columns = picked == ADD
 
-roof = None
+ceiling = None
+count = sum(len(storey["ceilings"]) for storey in result["storeys"])
+if count:
+    NO_CEILINGS = "Do not create ceilings"
+    ceilings = dict((build.type_name(t), t) for t in build.ceiling_types(doc))
+    picked = forms.SelectFromList.show(
+        [NO_CEILINGS] + sorted(ceilings), title="Type for the {} ceilings found".format(count)
+    )
+    if not picked:
+        script.exit()
+    ceiling = ceilings.get(picked)
+
+roof, roof_levels = None, False
 if result["roofs"]:
     NO_ROOFS = "Do not create roofs"
     roofs = dict((build.type_name(t), t) for t in build.roof_types(doc))
@@ -80,6 +82,11 @@ if result["roofs"]:
     if not picked:
         script.exit()
     roof = roofs.get(picked)
+    ADD, LEAVE = "Add levels at the roof heights", "Use the levels already there"
+    picked = forms.CommandSwitchWindow.show([ADD, LEAVE], message="Levels for the roofs")
+    if not picked:
+        script.exit()
+    roof_levels = picked == ADD
 
 NEW, EXISTING = "Create a level at each scanned floor", "Use the nearest existing level with an offset"
 levels = EXISTING
@@ -89,7 +96,19 @@ if result["storeys"] and not result["levels_given"]:
         script.exit()
 
 report = build.build(
-    doc, result, [types[n] for n in names], floors[floor], roof, minimum, levels == NEW, openings, columns
+    doc,
+    result,
+    floors[floor],
+    roof,
+    minimum,
+    levels == NEW,
+    openings,
+    columns,
+    ceiling,
+    roof_levels,
 )
+if edited:
+    report.insert(0, "Made from your marked-up version.")
+jobs.write_report(folder, report)
 for line in report:
     print(line)

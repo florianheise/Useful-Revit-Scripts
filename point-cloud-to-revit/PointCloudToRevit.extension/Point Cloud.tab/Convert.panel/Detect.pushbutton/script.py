@@ -33,6 +33,17 @@ if len(clouds) > 1:
         script.exit()
     cloud = names[picked]
 
+found = jobs.latest_result(doc.PathName or doc.Title)
+if found and found[1].get("edited") and not forms.alert(
+    "You have marked up the last detection of this model. A new detection starts again without "
+    "those corrections. They stay in the old job folder, but Create will use the new detection.",
+    ok=False,
+    yes=True,
+    no=True,
+    title="Detect again?",
+):
+    script.exit()
+
 low, high, frame, cropped = reader.region_of(revit.active_view, cloud)
 if not cropped and not forms.alert(
     "This view has no active section box, so the whole point cloud will be read. That can "
@@ -112,5 +123,5 @@ finally:
     if os.path.isfile(points):
         os.remove(points)
 
-output.print_md("Check the preview in your browser. Then click **Create** to add the elements.")
+output.print_md("Check the preview in your browser. Click **Mark up** to correct it, or **Create** to add the elements.")
 jobs.open_file(os.path.join(folder, "preview.html"))

@@ -13,6 +13,30 @@ def nearest(value, options, key):
     return best
 
 
+def height_groups(heights, reach):
+    """Heights that can share a level, as [(lowest, indexes)], from the bottom up."""
+    groups = []
+    for k in sorted(range(len(heights)), key=lambda k: heights[k]):
+        if groups and heights[k] - groups[-1][0] <= reach:
+            groups[-1][1].append(k)
+        else:
+            groups.append((heights[k], [k]))
+    return groups
+
+
+def unused_name(name, taken):
+    """The name itself, or with the first free number behind it."""
+    number, result = 1, name
+    while result in taken:
+        number += 1
+        result = "{} {}".format(name, number)
+    return result
+
+
+def wall_type_name(thickness):
+    return "Existing {:.0f} mm".format(thickness * 1000)
+
+
 def size_name(name, sizes):
     """Name of a type made to size, such as "Single 920 x 2040 mm (scan)"."""
     return "{} {} mm (scan)".format(name, " x ".join("{:.0f}".format(s * 1000) for s in sizes))
@@ -96,3 +120,19 @@ def slope_edge(outline, downhill, shortest=0.3, cut=0.1):
 
     a, b = towards(points[k - 1]), towards(points[(k + 1) % n])
     return points[:k] + [a, b] + points[k + 1 :], k, (a[2] + b[2]) / 2
+
+
+def decimals(value):
+    """The same data with whole numbers as floats.
+
+    The browser saves 1.0 as 1. IronPython then refuses formats such as {:.2f}, and
+    version 2.7 would round divisions down.
+    """
+    if isinstance(value, dict):
+        # The numbers of the roofs over a wall are places in a list, not sizes.
+        return dict((k, v if k == "under_roof" else decimals(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return [decimals(v) for v in value]
+    if isinstance(value, int) and not isinstance(value, bool):
+        return float(value)
+    return value

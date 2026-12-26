@@ -1,11 +1,15 @@
 """The whole detection: points in, a plain dictionary of building elements out."""
 
+from dataclasses import replace
+
 import numpy as np
 from scipy import ndimage
 
 from . import __version__
+from .ceilings import ceilings_of_all, tidy_ceilings
 from .columns import find_columns
-from .geometry import thin
+from .framing import complete
+from .geometry import surface_density, thin
 from .annexes import find_annexes, fit_to_rooms, keep_enclosed, other_floors, room_at
 from .levels import (
     SPLIT_LEVEL,
@@ -21,6 +25,7 @@ from .openings import add_openings
 from .roofs import find_planes, find_roofs
 from .rooms import FLOOR_STEP, Rooms, closed_rooms
 from .settings import Settings
+from .tidy import tidy_floors
 from .walls import drop_repeats, find_walls, main_axis
 
 
@@ -30,7 +35,7 @@ SMALL_STEP = 0.15  # walls simply reach down to a floor that is less than this l
 
 
 def detect(points, settings=None, log=lambda message: None, levels=None):
-    """Find storeys, floors, walls, openings, columns and roofs in an N x 3 array of points, in metres.
+    """Find storeys, floors, walls, openings, columns, ceilings and roofs in an N x 3 array of points, in metres.
 
     levels: elevations to use for the storeys. By default they are found.
     """
@@ -45,6 +50,9 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     points = points - shift
     points = thin(points, settings.spacing)
     log("%d points after thinning to %d mm" % (len(points), settings.spacing * 1000))
+    if not settings.density:
+        settings = replace(settings, density=surface_density(points))
+        log("About %.0f points per m2 of surface" % settings.density)
 
     grid = make_grid(points, settings)
     surfaces = find_surfaces(points, grid, settings)
@@ -86,6 +94,10 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
         if main is None:
             k = min(range(len(mains)), key=lambda k: abs(mains[k].floor.z - annex.floor.z))
             fit_to_rooms(annex, labels[k])
+            if levels:
+                near = min(chosen, key=lambda level: abs(level - annex.floor.z))
+                if abs(near - annex.floor.z) < FLOOR_STEP:
+                    annex.elevation = near
     if not levels:
         annexes.sort(key=lambda item: -item[0].room.sum())
     for annex, main in annexes:
@@ -140,8 +152,26 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             walls,
             lambda w: (foot(w, storey), wall_height(w, storey, roofs, maps)),
         )
+    enclosed = [tells_indoors(*parts) for parts in zip(mains, maps, closed)]
+    ceilings_of = ceilings_of_all(
+        points, storeys, walls_of, mains, maps, labels, enclosed, roofs, axis
+    )
     order = sorted(range(len(storeys)), key=lambda k: storeys[k].elevation)
-    storeys, walls_of, columns_of = [[of[k] for k in order] for of in (storeys, walls_of, columns_of)]
+    storeys, walls_of, columns_of, ceilings_of = [
+        [of[k] for k in order] for of in (storeys, walls_of, columns_of, ceilings_of)
+    ]
+    floors_of = trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
+    beside = []  # storeys whose floors lie side by side
+    for k, storey in enumerate(storeys):
+        group = next((g for g in beside if abs(storeys[g[0]].floor.z - storey.floor.z) < SPLIT_LEVEL), None)
+        if group is None:
+            beside.append([k])
+        else:
+            group.append(k)
+    floors_of = tidy_floors(floors_of, beside, axis, settings.min_floor_opening)
+    ceilings_of = tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, beside, axis, grid)
+    roofs = find_roofs(points, storeys, grid, settings, planes, axis)
+    roofs = complete(roofs, points, storeys, beside, floors_of, ceilings_of, axis)
     log("%d floor level(s) and %d roof plane(s) found" % (len(storeys), len(roofs)))
 
     result = {
@@ -166,14 +196,21 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             "No floor was found. Check that the region includes a floor of at least "
             "%.0f m2 and the space above it." % settings.min_level_area
         )
-    floors_of = trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
-    for number, (storey, walls, floors, columns) in enumerate(
-        zip(storeys, walls_of, floors_of, columns_of), 1
+    for number, (storey, walls, floors, columns, ceilings) in enumerate(
+        zip(storeys, walls_of, floors_of, columns_of, ceilings_of), 1
     ):
         kinds = [opening.kind for wall in walls for opening in wall.openings]
         log(
-            "Level %d: %d walls, %d doors, %d windows, %d columns, %d floor area(s)"
-            % (number, len(walls), kinds.count("door"), kinds.count("window"), len(columns), len(floors))
+            "Level %d: %d walls, %d doors, %d windows, %d columns, %d floor area(s), %d ceiling(s)"
+            % (
+                number,
+                len(walls),
+                kinds.count("door"),
+                kinds.count("window"),
+                len(columns),
+                len(floors),
+                len(ceilings),
+            )
         )
         if levels and not storey.floor.area:
             result["warnings"].append(
@@ -208,6 +245,14 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                 "annex": storey.room is not None,
                 "slab_thickness": storey.slab_thickness,
                 "floors": [[(loop + shift[:2]).tolist() for loop in loops] for loops in floors],
+                "ceilings": [
+                    {
+                        "outline": [(loop + shift[:2]).tolist() for loop in ceiling.loops],
+                        "elevation": round(float(ceiling.z + shift[2]), 3),
+                        "seen": ceiling.seen,  # share of it that the scan shows
+                    }
+                    for ceiling in ceilings
+                ],
                 "walls": [
                     {
                         "start": (w.start + shift[:2]).tolist(),
@@ -356,6 +401,8 @@ def describe(roof, shift):
         "downhill": down,  # direction on plan, None for a flat roof
         "scanned_face": roof.scanned_face,
         "thickness": roof.thickness,
+        "eaves": None if roof.eaves is None else float(roof.eaves + shift[2]),  # of the whole roof
+        "seen": round(roof.seen, 2),  # share of it that the scan shows
     }
 
 

@@ -12,7 +12,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull, cKDTree
 
-from .geometry import Grid, inside, is_simple, polygon_area, simplify_loop, square_up, thin, trace_loops
+from .geometry import Grid, inside, polygon_area, thin, trace_loops
+from .tidy import choose_lines, rough_sides, tidy
 
 
 @dataclass
@@ -43,6 +44,8 @@ class Roof:
     outline: np.ndarray
     scanned_face: str  # "top" or "underside"
     thickness: float | None  # square to the slope; None unless both faces were scanned
+    seen: float = 1.0  # share of it that was scanned; the rest follows from how roofs are built
+    eaves: float | None = None  # height of the eaves of the whole roof that it is part of
 
     def covers(self, xy):
         """Which plan positions are under this roof, including the walls it sits on."""
@@ -234,7 +237,8 @@ class _Surroundings:
         return lower.mean() > 0.25 or lower_beside.mean() > 0.25
 
 
-def find_roofs(points, storeys, floor_grid, settings, planes=None):
+def find_roofs(points, storeys, floor_grid, settings, planes=None, axis=None):
+    """axis is the direction of the walls, once it is known."""
     planes = find_planes(points, settings) if planes is None else planes
     around = _Surroundings(points, settings.roof_cell)
 
@@ -279,7 +283,7 @@ def find_roofs(points, storeys, floor_grid, settings, planes=None):
     roofs = []
     for plane, face, measured in found:
         meets = [o for o, _, _ in found if o is not plane and _gap(plane, o) < 4 * settings.roof_cell]
-        for outline in _outlines(points, plane, meets, settings):
+        for outline in _outlines(points, plane, meets, settings, axis):
             roofs.append(Roof(plane, outline, face, measured))
     return roofs
 
@@ -312,10 +316,15 @@ def _open_beneath(plane, cells, around, storeys, floor_grid):
     return clear.mean() > 0.5
 
 
-def _outlines(points, plane, meets, settings):
+def _outlines(points, plane, meets, settings, axis=None):
     """Outer edges of the plane. Rooflights and other holes are filled."""
     # Work square to the slope so that eaves come out level.
     angle = np.arctan2(plane.b, plane.a) if not _is_level(plane) else _main_direction(plane)
+    if axis is not None:
+        # A nearly flat roof is as square to the house as a floor, whichever way it drains.
+        off = (angle - axis + np.pi / 4) % (np.pi / 2) - np.pi / 4
+        if abs(off) < np.radians(4) or plane.slope < np.tan(np.radians(8)):
+            angle = axis
     c, s = np.cos(angle), np.sin(angle)
     turn = np.array([[c, s], [-s, c]])
 
@@ -349,35 +358,12 @@ def _outlines(points, plane, meets, settings):
         part = regions == region
         if part.sum() * grid.cell**2 < settings.min_roof_area:
             continue
-        loop = max(trace_loops(part), key=polygon_area)
-        loop = simplify_loop(loop * grid.cell + grid.origin, 0.15)
-        if len(loop) < 3:
-            continue
-        loop = square_up(loop, 0.0, lines, snap=0.35, snap_angle=np.radians(8))
-        result.append(_drop_nicks(loop, 0.3) @ turn)
+        loop = max(trace_loops(part), key=polygon_area) * grid.cell + grid.origin
+        lined = choose_lines(rough_sides(loop, 0.25), 0.5, lines)
+        # Gaps in the scan are likelier than a roof with a ragged edge.
+        (areas,) = tidy(part.astype(int), grid, lined, 0.6, 0.6, settings.min_roof_area)
+        result += [area[0] @ turn for area in areas]
     return result
-
-
-def _drop_nicks(loop, longest):
-    """Remove very short sides at corners by extending their neighbours to meet."""
-    k = 0
-    while k < len(loop) and len(loop) > 3:
-        before, a, b, after = (loop[(k + n) % len(loop)] for n in (-1, 0, 1, 2))
-        if np.hypot(*(b - a)) < longest:
-            u, v = a - before, b - after
-            cross = u[0] * v[1] - u[1] * v[0]
-            if abs(cross) > 0.1 * np.hypot(*u) * np.hypot(*v):
-                t = ((after - before)[0] * v[1] - (after - before)[1] * v[0]) / cross
-                corner = before + t * u
-                if max(np.hypot(*(corner - a)), np.hypot(*(corner - b))) < 1.5 * longest:
-                    trial = loop.copy()
-                    trial[k] = corner
-                    trial = np.delete(trial, (k + 1) % len(loop), axis=0)
-                    if is_simple(trial):
-                        loop, k = trial, 0
-                        continue
-        k += 1
-    return loop
 
 
 def _main_direction(plane):

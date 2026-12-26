@@ -1,0 +1,263 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mark up the detection</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#1d2733;--line:#d5dbe1;--soft:#f3f5f7;--accent:#b85200;--pick:#1769e0}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template:auto 1fr/1fr 280px;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:#fff;color-scheme:light}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+.group{display:flex;gap:4px;flex-wrap:wrap}
+button,input,select{font:inherit;color:inherit}
+button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:6px 10px;min-height:34px;cursor:pointer}
+button:hover{background:var(--soft)}button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--pick);outline-offset:1px}
+#state{margin-left:auto}#state.bad{color:#b3261e;font-weight:600}
+#plan{display:block;width:100%;height:100%;touch-action:none;background:#fff;overflow:hidden;user-select:none}
+main{position:relative;overflow:hidden}
+#hint{position:absolute;left:12px;bottom:10px;background:#fffffff0;border:1px solid var(--line);border-radius:6px;padding:4px 10px;pointer-events:none;max-width:calc(100% - 24px)}
+aside{border-left:1px solid var(--line);padding:14px;overflow:auto}
+aside h2{font-size:16px;margin:0 0 8px}aside p{margin:0 0 10px}
+label{display:grid;grid-template-columns:1fr 104px;align-items:center;gap:8px;margin-bottom:8px}
+input,select{width:100%;border:1px solid #aab4bf;border-radius:5px;padding:5px 7px;min-height:32px;background:#fff}
+aside button{width:100%;margin-top:6px}.warn{color:#b3261e}
+aside dl{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin:0 0 14px}dd{margin:0;text-align:right}
+@media(max-width:760px){body{grid-template:auto 1fr auto/1fr}aside{border-left:0;border-top:1px solid var(--line);max-height:38vh}}
+</style></head><body>
+<header><div class="group" id="tabs" role="group" aria-label="Level"></div>
+<div class="group" id="layers" role="group" aria-label="What to edit"></div>
+<div class="group" id="tools" role="group" aria-label="Tools"></div>
+<div class="group"><button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button><button id="fit">Show all</button></div>
+<span id="state" role="status">Loading</span></header>
+<main><svg id="plan"></svg><div id="hint"></div></main><aside id="side"></aside>
+<script>{
+'use strict';
+const TOKEN='__TOKEN__',$=i=>document.getElementById(i),svg=$('plan');
+const COLOURS={green:'#1c7c54',orange:'#d98200',red:'#c62f2f'},MM=1000;
+let brush=.4,stroke=null,rubbed=null,fingers=new Map(),pinch=null,penUsed=0;
+let model,plans,tab=0,layer='walls',tool='select',pick=null,draft=null,drag=null,cursor=null;
+let view={s:40,x:0,y:0},undo=[],redo=[],saved='',next=1,axis=0,lastThickness=.1,gone=false;
+
+/* ---------- geometry ---------- */
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],add=(a,b,k=1)=>[a[0]+k*b[0],a[1]+k*b[1]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1],
+ cross=(a,b)=>a[0]*b[1]-a[1]*b[0],len=a=>Math.hypot(a[0],a[1]),dist=(a,b)=>len(sub(a,b)),
+ unit=a=>{const l=len(a)||1;return [a[0]/l,a[1]/l]},left=a=>[-a[1],a[0]],clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const area=l=>l.reduce((s,p,i)=>s+cross(p,l[(i+1)%l.length]),0)/2;
+const inLoop=(l,p)=>{let c=false;for(let i=0,j=l.length-1;i<l.length;j=i++)if((l[i][1]>p[1])!==(l[j][1]>p[1])&&p[0]<(l[j][0]-l[i][0])*(p[1]-l[i][1])/(l[j][1]-l[i][1])+l[i][0])c=!c;return c};
+const meet=(p,u,q,v)=>{const c=cross(u,v);return Math.abs(c)<.05?null:add(p,u,cross(sub(q,p),v)/c)};
+const crosses=l=>{const n=l.length,side=(a,b,c)=>cross(sub(b,a),sub(c,a));for(let i=0;i<n;i++)for(let j=i+2;j<n;j++){if(!i&&j===n-1)continue;const a=l[i],b=l[(i+1)%n],c=l[j],d=l[(j+1)%n];if(side(a,b,c)*side(a,b,d)<0&&side(c,d,a)*side(c,d,b)<0)return true}return false};
+const wallDir=w=>unit(sub(w.end,w.start)),wallLen=w=>dist(w.start,w.end);
+
+/* ---------- the model: result.json with ids, roofs as planes ---------- */
+const load=r=>{r=structuredClone(r);
+ r.roofs.forEach(f=>{f.id=next++;f.loops=[f.outline.map(p=>[p[0],p[1]])];const d=f.downhill||[0,0],p=f.outline[0];f.at=[p[0],p[1],p[2]];f.down=d;delete f.outline;delete f.downhill});
+ r.storeys.forEach(s=>{s.floors=s.floors.map(loops=>({id:next++,loops}));
+  s.ceilings.forEach(c=>{c.id=next++;c.loops=c.outline;delete c.outline});s.columns.forEach(c=>c.id=next++);
+  s.walls.forEach(w=>{w.id=next++;w.under=w.under_roof.map(k=>r.roofs[k].id);delete w.under_roof;w.openings.forEach(o=>o.id=next++)})});return r};
+const roofZ=(f,p)=>f.at[2]-f.slope*dot(f.down,sub(p,f.at));
+const pack=m=>{const r=structuredClone(m),ids=r.roofs.map(f=>f.id);
+ r.roofs=r.roofs.map(f=>({outline:f.loops[0].map(p=>[...p,roofZ(f,p)]),slope:f.slope,downhill:f.slope?f.down:null,scanned_face:f.scanned_face,thickness:f.thickness,seen:f.seen??1,eaves:f.eaves??null}));
+ r.storeys.forEach(s=>{s.floors=s.floors.map(f=>f.loops);s.ceilings=s.ceilings.map(c=>({outline:c.loops,elevation:c.elevation,seen:c.seen}));s.columns.forEach(c=>delete c.id);
+  s.walls.forEach(w=>{w.under_roof=w.under.map(i=>ids.indexOf(i)).filter(k=>k>=0);delete w.under;delete w.id;w.openings.forEach(o=>delete o.id)})});return r};
+const onRoofs=()=>tab===model.storeys.length,storey=()=>model.storeys[tab];
+const polys=()=>onRoofs()?model.roofs:layer==='floors'?storey().floors:layer==='ceilings'?storey().ceilings:[];
+const lists=()=>onRoofs()?[model.roofs]:layer==='walls'?[storey().walls,storey().columns]:[polys()];
+const found=()=>{if(!pick)return null;for(const l of lists())for(const e of l){if(e.id===pick)return {e,l,kind:l===model.roofs?'roof':l===(storey()||{}).walls?'wall':l===(storey()||{}).columns?'column':layer==='floors'?'floor':'ceiling'};
+  for(const o of e.openings||[])if(o.id===pick)return {e:o,wall:e,l:e.openings,kind:'opening'}}return null};
+
+/* ---------- saving ---------- */
+let timer,busy=false;
+const say=(t,bad)=>{$('state').textContent=t;$('state').className=bad?'bad':''};
+const send=(path,body)=>fetch(path,{method:'POST',headers:{'X-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()});
+const save=()=>{clearTimeout(timer);say('Saving');timer=setTimeout(async()=>{if(busy)return save();busy=true;const text=JSON.stringify(model);
+ try{await send('/save',pack(model));saved=text;gone=false;if(JSON.stringify(model)===text)say('Saved. Create will use this version')}
+ catch(e){say(e.message.includes('fetch')||e.message.includes('Network')?'Not saved: click Mark up in Revit again':'Not saved: '+e.message,true)}busy=false},350)};
+const change=f=>{const before=JSON.stringify(model);f();commit(before)};
+const commit=before=>{if(JSON.stringify(model)===before)return draw();undo.push(before);if(undo.length>100)undo.shift();redo=[];save();draw()};
+const step=(from,to)=>{if(!from.length)return;to.push(JSON.stringify(model));model=JSON.parse(from.pop());if(!found())pick=null;save();draw()};
+setInterval(()=>send('/ping').then(()=>{if(gone){gone=false;save()}}).catch(()=>{gone=true;say('Connection lost. Click Mark up in Revit again',true)}),20000);
+addEventListener('beforeunload',e=>{if(JSON.stringify(model)!==saved)e.preventDefault()});
+
+/* ---------- view and snapping ---------- */
+const toWorld=e=>{const b=svg.getBoundingClientRect();return [(e.clientX-b.left-view.x)/view.s,(view.y-(e.clientY-b.top))/view.s]};
+const toScreen=p=>[view.x+p[0]*view.s,view.y-p[1]*view.s];
+const image=()=>onRoofs()?plans.roofs:layer==='ceilings'?plans.storeys[tab].ceilings||plans.storeys[tab].plan:plans.storeys[tab].plan;
+const fit=()=>{const i=image()||plans.roofs,b=svg.getBoundingClientRect();view.s=Math.min(b.width/i.w,b.height/i.h)*.95;view.x=b.width/2-(i.x+i.w/2)*view.s;view.y=b.height/2+(i.y+i.h/2)*view.s};
+const guides=skip=>{const out=[];if(onRoofs()){for(const f of model.roofs)if(f.id!==skip)f.loops[0].forEach((p,i,l)=>out.push({p,u:unit(sub(l[(i+1)%l.length],p)),n:dist(p,l[(i+1)%l.length])}));return out}
+ for(const w of storey().walls){if(w.id===skip)continue;const u=wallDir(w),n=left(u);for(const k of layer==='walls'?[0]:[-.5,.5])out.push({p:add(w.start,n,k*w.thickness),u,n:wallLen(w)})}return out};
+// Pull a point onto guide lines, and onto the building's directions seen from `from`.
+const snap=(p,from,skip,free)=>{if(free)return p;const near=12/view.s,hits=[];
+ for(const g of guides(skip)){const d=sub(p,g.p),t=dot(d,g.u),off=Math.abs(cross(g.u,d));if(off<near&&t>-1-near&&t<g.n+1+near)hits.push({...g,off})}
+ hits.sort((a,b)=>a.off-b.off);
+ if(from&&dist(p,from)>.02){const a=Math.atan2(p[1]-from[1],p[0]-from[0]),q=Math.PI/4,k=axis+Math.round((a-axis)/q)*q;if(Math.abs(a-k)<.07||Math.abs(Math.abs(a-k)-2*Math.PI)<.07)hits.unshift({p:from,u:[Math.cos(k),Math.sin(k)],off:0})}
+ for(let i=0;i<hits.length;i++)for(let j=i+1;j<hits.length;j++){const m=meet(hits[i].p,hits[i].u,hits[j].p,hits[j].u);if(m&&dist(m,p)<2*near)return m}
+ return hits.length?add(hits[0].p,hits[0].u,dot(sub(p,hits[0].p),hits[0].u)):p};
+
+/* ---------- drawing ---------- */
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pts=l=>l.map(p=>toScreen(p).map(v=>v.toFixed(1)).join(',')).join(' '),path=ls=>ls.map(l=>'M'+pts(l).replaceAll(' ','L')+'Z').join('');
+const corners=(w,t0=0,t1=wallLen(w),grow=0)=>{const u=wallDir(w),n=left(u),h=w.thickness/2+grow,a=add(w.start,u,t0),b=add(w.start,u,t1);return [add(a,n,h),add(b,n,h),add(b,n,-h),add(a,n,-h)]};
+const colour=w=>w.confidence>=.75?COLOURS.green:w.confidence>=.5?COLOURS.orange:COLOURS.red;
+const columnLoop=c=>{const u=[Math.cos(c.angle),Math.sin(c.angle)],n=left(u);return (c.round?Array.from({length:20},(_,i)=>[Math.cos(i*Math.PI/10),Math.sin(i*Math.PI/10)]):[[1,1],[-1,1],[-1,-1],[1,-1]]).map(p=>add(add(c.centre,u,p[0]*c.width/2),n,p[1]*c.depth/2))};
+const handle=(p,name,small)=>{const [x,y]=toScreen(p);return `<circle cx="${x}" cy="${y}" r="${small?5:7}" fill="${small?'#fff':'#1769e0'}" stroke="#1769e0" stroke-width="2" data-h="${name}" style="cursor:move"/>`};
+const drawPlan=()=>{let o='';const im=image();if(im){const [x,y]=toScreen([im.x,im.y+im.h]);o+=`<image x="${x}" y="${y}" width="${im.w*view.s}" height="${im.h*view.s}" preserveAspectRatio="none" href="${im.png}"/>`}
+ const f=found();
+ if(!onRoofs()){const live=layer==='walls';
+  for(const w of storey().walls){const c=live?colour(w):'#69737d',sel=pick===w.id;
+   o+=`<polygon points="${pts(corners(w))}" fill="${c}" fill-opacity="${live?.45:.2}" stroke="${sel?'#1769e0':c}" stroke-width="${sel?3:1.3}" ${w.thickness_measured?'':'stroke-dasharray="5 3"'} ${live?`data-id="${w.id}" style="cursor:pointer"`:'pointer-events="none"'}/>`;
+   if(live)for(const q of w.openings){const s=pick===q.id;o+=`<polygon points="${pts(corners(w,q.position-q.width/2,q.position+q.width/2,Math.max(0,.05-w.thickness/2)))}" fill="${q.kind==='door'?'#fff':'#c9eef7'}" stroke="${s?'#1769e0':q.kind==='door'?'#7a3ea8':'#0e8fb3'}" stroke-width="${s?3:1.6}" data-id="${q.id}" style="cursor:pointer"/>`}}
+  for(const c of storey().columns)o+=`<polygon points="${pts(columnLoop(c))}" fill="#1d2733" stroke="${pick===c.id?'#1769e0':'none'}" stroke-width="3" ${live?`data-id="${c.id}" style="cursor:pointer"`:'pointer-events="none"'}/>`}
+ const base=onRoofs()?'#b85200':layer==='floors'?'#2f6fd0':'#0a6b6b';
+ for(const p of polys()){const s=pick===p.id,bad=p.loops.some(crosses);o+=`<path d="${path(p.loops)}" fill="${base}" fill-opacity="${s?.28:.13}" fill-rule="evenodd" stroke="${bad?'#c62f2f':s?'#1769e0':base}" stroke-width="${s||bad?3:1.6}" data-id="${p.id}" style="cursor:pointer"/>`;
+  if(layer!=='floors'||onRoofs()){const l=p.loops[0],m=toScreen(l.reduce((a,b)=>add(a,b),[0,0]).map(v=>v/l.length));o+=`<text x="${m[0]}" y="${m[1]}" text-anchor="middle" font-size="13" pointer-events="none">${onRoofs()?(Math.atan(p.slope)*180/Math.PI).toFixed(1)+'°':p.elevation.toFixed(3)}</text>`}}
+ if(f&&tool==='select'){if(f.kind==='wall')o+=handle(f.e.start,'start')+handle(f.e.end,'end');
+  if(f.kind==='opening'){const u=wallDir(f.wall);for(const k of [-1,1])o+=handle(add(f.wall.start,u,f.e.position+k*f.e.width/2),k<0?'low':'high')}
+  if(f.e.loops)f.e.loops.forEach((l,i)=>l.forEach((p,j)=>{o+=handle(add(p,sub(l[(j+1)%l.length],p),.5),`m${i},${j}`,true)+handle(p,`v${i},${j}`)}))}
+ if(draft){const l=[...draft,...(cursor?[cursor]:[])];o+=`<polyline points="${pts(l)}" fill="none" stroke="#1769e0" stroke-width="2.5"/>`+draft.map(p=>handle(p,'')).join('');
+  if(l.length>1){const a=l[l.length-2],b=l[l.length-1],m=toScreen(add(a,sub(b,a),.5));o+=`<text x="${m[0]+8}" y="${m[1]-8}" font-size="14" font-weight="600" stroke="#fff" stroke-width="4" paint-order="stroke">${Math.round(dist(a,b)*MM)} mm</text>`}}
+ const wide=tool==='paint'||(tool==='rub'&&layer!=='walls')||(tool==='rub'&&onRoofs());
+ if(stroke){const erase=stroke.erase;o+=`<polyline points="${pts(stroke.length>1?stroke:[stroke[0],stroke[0]])}" fill="none" stroke="${erase?'#c62f2f':'#1769e0'}" stroke-opacity="${wide||erase?.35:1}" stroke-width="${wide||erase?2*brushSize()*view.s:3}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`}
+ else if(cursor&&(tool==='paint'||tool==='rub')){const [x,y]=toScreen(cursor);o+=`<circle cx="${x}" cy="${y}" r="${brushSize()*view.s}" fill="none" stroke="${tool==='rub'?'#c62f2f':'#1769e0'}" stroke-width="1.5" pointer-events="none"/>`}
+ svg.style.cursor=tool==='select'?'':'crosshair';svg.innerHTML=o};
+const brushSize=()=>layer==='walls'&&!onRoofs()?Math.min(brush,.15):brush;
+
+const TOOLS={walls:[['select','Select'],['sketch','Sketch walls'],['rub','Rub out'],['wall','Straight wall'],['door','Door'],['window','Window'],['column','Column']],floors:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner'],['hole','Cut hole']],ceilings:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner'],['hole','Cut hole']],roofs:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner']]};
+const HINTS={sketch:'Draw walls freehand. Each one moves onto the wall in the scan and takes its thickness. Hold Shift to keep it exactly where you draw it.',paint:'Paint over the area. Start on a coloured area to extend it, or elsewhere for a new one. [ and ] change the brush.',rub:'Rub over what should go. A pen’s eraser does this in every tool. [ and ] change the brush.',select:'Click something to change it. Drag its blue points or the thing itself. Delete removes it. Drag the background to move the plan, scroll to zoom.',wall:'Click the start and the end of the wall, on its centre line. Hold Shift to turn off snapping. Esc stops.',door:'Drag along a wall from one side of the door to the other, or click its middle.',window:'Drag along a wall from one side of the window to the other, or click its middle.',column:'Click the middle of the column.',poly:'Click each corner. Click the first one again, or press Enter, to finish.',hole:'Click each corner of the hole, inside a floor or ceiling. Press Enter to finish.'};
+const buttons=(id,items,on,go)=>{$(id).innerHTML=items.map(([v,t])=>`<button data-v="${v}" aria-pressed="${String(v)===String(on)}">${esc(t)}</button>`).join('');for(const b of $(id).children)b.onclick=()=>{go(b.dataset.v);draw()}};
+const drawBars=()=>{buttons('tabs',[...model.storeys.map((s,i)=>[i,(s.annex?'Room at ':'Level ')+s.elevation.toFixed(2)]),[model.storeys.length,'Roofs']],tab,v=>{tab=+v;pick=draft=null;tool='select';fit()});
+ $('layers').style.display=onRoofs()?'none':'';buttons('layers',[['walls','Walls'],['floors','Floors'],['ceilings','Ceilings']],layer,v=>{layer=v;pick=draft=null;tool='select'});
+ buttons('tools',TOOLS[onRoofs()?'roofs':layer],tool,v=>{tool=v;draft=cursor=null;if(v!=='paint'&&v!=='rub')pick=null});$('undo').disabled=!undo.length;$('redo').disabled=!redo.length;$('hint').textContent=HINTS[tool]};
+
+/* ---------- side panel ---------- */
+const field=(name,label,value,unitName='mm')=>`<label>${label}${unitName?` (${unitName})`:''}<input id="f-${name}" type="number" step="any" value="${value}"></label>`;
+const mm=v=>Math.round(v*MM*10)/10;
+const drawSide=()=>{const f=found(),el=$('side');let h='';const wire={};
+ const num=(name,label,get,set,u='mm',k=MM,min=-Infinity)=>{h+=field(name,label,u==='mm'?mm(get):Math.round(get*100)/100,u);wire[name]=v=>{if(Number.isFinite(v)&&v/k>=min)change(()=>{set(v/k);touched(f)})}};
+ const painting=tool==='paint'||(tool==='rub'&&(onRoofs()||layer!=='walls'));
+ if(painting){h=`<h2>${tool==='paint'?'Paint':'Rub out'}</h2><label>Brush width (mm)<input id="f-brush" type="number" min="100" max="6000" step="100" value="${Math.round(brush*2000)}"></label><p>Edges that come close to a wall face or an old edge are drawn onto it.</p>`;wire.brush=v=>{if(v>=50)brush=clamp(v/2000,.05,3);draw()}}
+ else if(!f){const s=storey();h=onRoofs()?`<h2>Roofs</h2><p>${model.roofs.length} roof planes. The number on each is its slope.</p>`:
+  `<h2>Level at ${s.elevation.toFixed(3)} m</h2><dl><dt>Walls</dt><dd>${s.walls.length}</dd><dt>Doors</dt><dd>${count(s,'door')}</dd><dt>Windows</dt><dd>${count(s,'window')}</dd><dt>Columns</dt><dd>${s.columns.length}</dd><dt>Floors</dt><dd>${s.floors.length}</dd><dt>Ceilings</dt><dd>${s.ceilings.length}</dd></dl>`;
+  if(!onRoofs()&&layer==='walls'){const n=s.walls.filter(w=>w.confidence<.5).length;h+=`<p>Green walls are the most certain, then orange, then red. Dashed ones have an assumed thickness.</p>${n?`<button id="reds">Delete the ${n} red walls here</button>`:''}`}
+  h+='<button id="reset">Go back to what Detect found</button>'}
+ else if(f.kind==='wall'){h=`<h2>Wall</h2><dl><dt>Length</dt><dd>${Math.round(wallLen(f.e)*MM)} mm</dd><dt>Confidence</dt><dd>${f.e.confidence.toFixed(2)}</dd></dl>`;
+  num('t','Thickness',f.e.thickness,v=>{f.e.thickness=lastThickness=v;f.e.thickness_measured=true},'mm',MM,.02);num('h','Height',f.e.height,v=>f.e.height=v,'mm',MM,.1);num('b','Foot above level',f.e.base-storey().elevation,v=>f.e.base=storey().elevation+v)}
+ else if(f.kind==='opening'){h=`<h2>${f.e.kind==='door'?'Door or opening':'Window'}</h2><label>Kind<select id="kind"><option value="door">Door</option><option value="window">Window</option></select></label>`;
+  num('w','Width',f.e.width,v=>f.e.width=v,'mm',MM,.1);num('h','Height',f.e.height,v=>f.e.height=v,'mm',MM,.1);num('s','Sill height',f.e.sill,v=>f.e.sill=v,'mm',MM,0)}
+ else if(f.kind==='column'){h='<h2>Column</h2>';num('w','Width',f.e.width,v=>f.e.width=v,'mm',MM,.03);num('d','Depth',f.e.depth,v=>f.e.depth=v,'mm',MM,.03);num('h','Height',f.e.height,v=>f.e.height=v,'mm',MM,.1);num('a','Angle',f.e.angle*180/Math.PI,v=>f.e.angle=v*Math.PI/180,'°',1)}
+ else{const a=f.e.loops.reduce((s,l,i)=>s+(i?-1:1)*Math.abs(area(l)),0);h=`<h2>${f.kind[0].toUpperCase()+f.kind.slice(1)}</h2><dl><dt>Area</dt><dd>${a.toFixed(2)} m²</dd><dt>Corners</dt><dd>${f.e.loops[0].length}</dd></dl>`;
+  if(f.e.loops.some(crosses))h+='<p class="warn">This outline crosses itself, so Revit will refuse it. Move a corner.</p>';
+  if(f.kind==='ceiling')num('z','Height above level',f.e.elevation-storey().elevation,v=>f.e.elevation=storey().elevation+v);
+  if(f.kind==='roof'){const low=Math.min(...f.e.loops[0].map(p=>roofZ(f.e,p)));num('z','Lowest edge, elevation',low,v=>f.e.at[2]+=v-low);
+   num('s','Slope',Math.atan(f.e.slope)*180/Math.PI,v=>{const c=f.e.loops[0].reduce((a,b)=>add(a,b),[0,0]).map(q=>q/f.e.loops[0].length),z=roofZ(f.e,c);f.e.at=[...c,z];f.e.slope=Math.tan(clamp(v,0,80)*Math.PI/180);if(!len(f.e.down))f.e.down=[0,-1]},'°',1);
+   if(f.e.slope)num('d','Falls towards, 0 is up the page',(Math.atan2(f.e.down[0],f.e.down[1])*180/Math.PI+360)%360,v=>{const c=f.e.loops[0].reduce((a,b)=>add(a,b),[0,0]).map(q=>q/f.e.loops[0].length),z=roofZ(f.e,c);f.e.at=[...c,z];f.e.down=[Math.sin(v*Math.PI/180),Math.cos(v*Math.PI/180)]},'°',1)}
+  h+='<p>Double-click a corner to remove it. Drag a white point to add one.</p>'}
+ if(f&&!painting)h+='<button id="del">Delete</button>';
+ el.innerHTML=h;for(const k in wire)$('f-'+k).onchange=e=>wire[k](parseFloat(e.target.value));
+ if($('kind')){$('kind').value=f.e.kind;$('kind').onchange=e=>change(()=>{f.e.kind=e.target.value;if(f.e.kind==='door'){f.e.height+=f.e.sill;f.e.sill=0}touched(f)})}
+ if($('del'))$('del').onclick=remove;if($('reds'))$('reds').onclick=()=>change(()=>{storey().walls=storey().walls.filter(w=>w.confidence>=.5)});
+ if($('reset'))$('reset').onclick=async()=>{const r=await send('/original');change(()=>{model=load(r)});pick=null;draw()}};
+const count=(s,k)=>s.walls.reduce((n,w)=>n+w.openings.filter(o=>o.kind===k).length,0);
+const touched=f=>{if(f.kind==='wall'||f.kind==='opening')f.e.confidence=1;if(f.kind==='opening')f.wall.confidence=1;if(f.kind==='column')f.e.confidence=1;if(f.wall)keepIn(f.wall);if(f.kind==='wall')keepIn(f.e)};
+const keepIn=w=>{const l=wallLen(w);w.openings=w.openings.filter(o=>o.position+o.width/2>.05&&o.position-o.width/2<l-.05);for(const o of w.openings){o.width=Math.min(o.width,l);o.position=clamp(o.position,o.width/2,l-o.width/2)}};
+const remove=()=>{const f=found();if(f)change(()=>{f.l.splice(f.l.indexOf(f.e),1);pick=null})};
+const draw=()=>{drawBars();drawPlan();drawSide()};
+
+/* ---------- pointer ---------- */
+const wallAt=p=>{let best=null,off=.35;for(const w of storey().walls){const d=sub(p,w.start),u=wallDir(w),t=dot(d,u),o=Math.abs(cross(u,d))-w.thickness/2;if(t>0&&t<wallLen(w)&&o<off){off=o;best={w,t}}}return best};
+const finish=()=>{const l=draft;draft=null;if(!l||l.length<3)return draw();
+ change(()=>{if(tool==='hole'){const f=polys().find(p=>inLoop(p.loops[0],l[0]));if(f)f.loops.push(l);return}
+  const e=newArea([l]);polys().push(e);pick=e.id;tool='select'})};
+/* freehand */
+const strokes=()=>{const s=stroke,erase=s.erase;stroke=null;
+ if(erase&&!onRoofs()&&layer==='walls')return rubbed&&commit(rubbed);
+ if(tool==='sketch')return sketchWalls(s);
+ return brushOn(s,erase)};
+const reduce=(l,tol)=>{if(l.length<3)return l;const a=l[0],b=l[l.length-1],u=unit(sub(b,a)),n=dist(a,b);let k=0,m=0;l.forEach((p,i)=>{const d=n<.01?dist(p,a):Math.abs(cross(u,sub(p,a)));if(d>m){m=d;k=i}});return m>tol?[...reduce(l.slice(0,k+1),tol).slice(0,-1),...reduce(l.slice(k),tol)]:[a,b]};
+const sketchWalls=async s=>{const level=storey(),l=reduce(s,Math.max(.2,8/view.s)),parts=[];
+ for(let i=1;i<l.length;i++)if(dist(l[i-1],l[i])>=.3)parts.push([l[i-1],l[i]]);if(!parts.length)return draw();say('Looking at the scan');
+ const made=[];for(const [a,b] of parts){let w={start:a,end:b,thickness:lastThickness,thickness_measured:true,found:false};
+  if(!s.exact){const c=Math.atan2(b[1]-a[1],b[0]-a[0]),k=axis+Math.round((c-axis)/(Math.PI/2))*Math.PI/2,m=add(a,sub(b,a),.5),h=dist(a,b)/2;
+   if(Math.abs(Math.sin(c-k))<.2){const u=[Math.cos(k),Math.sin(k)],t=dot(u,sub(b,a))<0?-1:1;w.start=add(m,u,-t*h);w.end=add(m,u,t*h)}
+   try{const r=await send('/wall',{start:w.start,end:w.end,low:level.elevation,high:level.elevation+level.height,default:lastThickness});if(r.found)w=r}catch(e){say(e.message,true)}}
+  made.push(w)}
+ change(()=>{const all=made.map(w=>({id:next++,start:w.start,end:w.end,thickness:w.thickness,thickness_measured:w.thickness_measured,coverage:1,confidence:1,base:level.elevation,height:level.height,under:[],openings:[]}));
+  if(!s.exact)for(let i=0;i<all.length;i++)for(const k of ['start','end'])meetNearest(all[i],k,[...all.filter(w=>w!==all[i]),...level.walls]);
+  level.walls.push(...all);if(all.length===1)pick=all[0].id});if(pick)draw()};
+// Run a wall's end on, or back, to the wall it was meant to meet.
+const meetNearest=(w,k,others)=>{const u=wallDir(w);let best=null,near=.45;for(const o of others){const v=wallDir(o);if(Math.abs(cross(u,v))<.3)continue;const m=meet(w.start,u,o.start,v),t=dot(sub(m,o.start),v),d=dist(m,w[k]);if(t>-.45&&t<wallLen(o)+.45&&d<near){near=d;best=m}}
+ if(best&&dist(best,k==='start'?w.end:w.start)>.15)w[k]=best};
+const rubWalls=(a,b)=>{const s=storey(),n=Math.max(1,Math.ceil(dist(a,b)/.05)),size=brushSize();for(let i=0;i<=n;i++){const p=add(a,sub(b,a),i/n);
+  const w=s.walls.find(w=>{const u=wallDir(w),d=sub(p,w.start),t=dot(d,u);return t>-size&&t<wallLen(w)+size&&Math.abs(cross(u,d))<w.thickness/2+size/2});
+  if(w){const t=dot(sub(p,w.start),wallDir(w)),o=stroke.first===undefined||stroke.first==='opening'?w.openings.find(o=>Math.abs(t-o.position)<o.width/2):null;
+   if(o){stroke.first='opening';w.openings.splice(w.openings.indexOf(o),1)}else if(stroke.first!=='opening'){stroke.first='wall';s.walls.splice(s.walls.indexOf(w),1)}}
+  if(stroke.first!=='opening')s.columns=s.columns.filter(c=>!inLoop(columnLoop(c),p))}};
+const brushOn=async(s,erase)=>{const list=polys(),has=(p,q)=>inLoop(p.loops[0],q)&&!p.loops.slice(1).some(h=>inLoop(h,q));
+ const near=(p,q)=>has(p,q)||p.loops[0].some((a,i,l)=>{const b=l[(i+1)%l.length],u=unit(sub(b,a)),t=clamp(dot(sub(q,a),u),0,dist(a,b));return dist(add(a,u,t),q)<brush});
+ const hit=erase?list.filter(p=>s.some(q=>near(p,q))):[list.find(p=>p.id===s.on)||list.find(p=>has(p,s[0]))].filter(Boolean);
+ if(erase&&!hit.length)return draw();const lines=guides(null).map(g=>[g.p,add(g.p,g.u,g.n)]),out=[];say('Working');
+ try{for(const p of hit.length?hit:[null])out.push([p,await send('/paint',{shapes:p?[p.loops]:[],stroke:s,radius:brush,erase,axis,lines:p&&onRoofs()?[]:lines})])}catch(e){draw();return say(e.message,true)}
+ change(()=>{for(const [p,shapes] of out){const now=polys();if(!p){for(const l of shapes){const e=newArea(l);now.push(e);pick=e.id}continue}
+   const own=now.find(q=>q.id===p.id);if(!own)continue;if(!shapes.length){now.splice(now.indexOf(own),1);pick=null;continue}
+   own.loops=shapes[0];pick=own.id;for(const l of shapes.slice(1)){const e=structuredClone(own);e.id=next++;e.loops=l;now.push(e)}}})};
+const newArea=loops=>{const e={id:next++,loops};if(onRoofs())Object.assign(e,{slope:0,down:[0,0],at:[...loops[0][0],model.storeys.length?Math.max(...model.storeys.map(s=>s.elevation+s.height)):3],scanned_face:'underside',thickness:null});
+ else if(layer==='ceilings')Object.assign(e,{elevation:storey().elevation+storey().height,seen:1});return e};
+svg.onpointerdown=e=>{if(e.pointerType==='pen')penUsed=Date.now();
+ if(e.pointerType==='touch'){fingers.set(e.pointerId,[e.clientX,e.clientY]);
+  if(fingers.size===2){if(stroke&&rubbed)model=JSON.parse(rubbed);else if(drag&&drag.before)model=JSON.parse(drag.before);stroke=drag=null;const [a,b]=[...fingers.values()];pinch={d:dist(a,b),m:[(a[0]+b[0])/2,(a[1]+b[1])/2],v:{...view}};drawPlan();return}
+  if(fingers.size>2)return;if(Date.now()-penUsed<10000){drag={pan:[e.clientX-view.x,e.clientY-view.y]};svg.setPointerCapture(e.pointerId);return}}
+ const erasing=e.button===5||(e.buttons&32);
+ if(e.button!==1&&(erasing||(e.button===0&&['sketch','paint','rub'].includes(tool)))){const p=toWorld(e);stroke=[p];stroke.erase=!!erasing||tool==='rub';stroke.exact=e.shiftKey;stroke.on=pick;rubbed=JSON.stringify(model);
+  if(!stroke.erase&&stroke.on){const f=found();if(!f||!f.e.loops||!inLoop(f.e.loops[0],p))stroke.on=null}
+  svg.setPointerCapture(e.pointerId);if(stroke.erase&&layer==='walls'&&!onRoofs())rubWalls(p,p);return drawPlan()}
+ if(e.button===1||e.button===2){drag={pan:[e.clientX-view.x,e.clientY-view.y]};svg.setPointerCapture(e.pointerId);return}
+ const raw=toWorld(e);document.activeElement?.blur?.();
+ if(tool==='wall'){const p=snap(raw,draft&&draft[0],null,e.shiftKey);if(!draft)draft=[p];else if(dist(draft[0],p)>.1){const s=storey(),a=draft[0];draft=[p];change(()=>s.walls.push({id:next++,start:a,end:p,thickness:lastThickness,thickness_measured:true,coverage:1,confidence:1,base:s.elevation,height:s.height,under:[],openings:[]}))}return draw()}
+ if(tool==='poly'||tool==='hole'){if(draft&&draft.length>2&&dist(toScreen(draft[0]),toScreen(raw))<12)return finish();const p=snap(raw,draft&&draft[draft.length-1],null,e.shiftKey);draft=[...(draft||[]),p];return draw()}
+ if(tool==='door'||tool==='window'){const h=wallAt(raw);if(h){const before=JSON.stringify(model),d=tool==='door',o={id:next++,kind:tool,position:h.t,width:d?.82:1.2,sill:d?0:.9,height:d?2.04:1.2,confidence:1};h.w.openings.push(o);h.w.confidence=1;keepIn(h.w);pick=o.id;tool='select';drag={before,spread:h.t};svg.setPointerCapture(e.pointerId);draw()}return}
+ if(tool==='column'){change(()=>{const c={id:next++,centre:raw,width:.3,depth:.3,angle:axis,round:false,height:storey().height,confidence:1};storey().columns.push(c);pick=c.id;tool='select'});return}
+ const name=e.target.dataset?.h,id=+e.target.dataset?.id;const before=JSON.stringify(model);
+ if(name){const f=found();if(name[0]==='m'){const [i,j]=name.slice(1).split(',').map(Number),l=f.e.loops[i];l.splice(j+1,0,add(l[j],sub(l[(j+1)%l.length],l[j]),.5));drag={before,name:`v${i},${j+1}`}}else drag={before,name}}
+ else if(id){pick=id;const f=found();drag={before,body:raw,was:structuredClone(f.e),joined:f.kind==='wall'?joinedTo(f.e):[]};draw()}
+ else{pick=null;drag={pan:[e.clientX-view.x,e.clientY-view.y]};draw()}
+ svg.setPointerCapture(e.pointerId)};
+// Ends of other walls that meet this one, so that they can follow it.
+const joinedTo=w=>{const u=wallDir(w),out=[];for(const o of storey().walls)if(o!==w&&Math.abs(cross(u,wallDir(o)))>.3)for(const k of ['start','end']){const d=sub(o[k],w.start),t=dot(d,u);if(Math.abs(cross(u,d))<w.thickness/2+.12&&t>-o.thickness-.1&&t<wallLen(w)+o.thickness+.1)out.push({id:o.id,k,p:[...o[k]]})}return out};
+const moveEnd=(w,k,p)=>{if(k==='start'){const u=wallDir(w),d=dot(sub(p,w.start),u);w.openings.forEach(o=>o.position-=d)}w[k]=p};
+svg.onpointermove=e=>{if(e.pointerType==='touch'&&fingers.has(e.pointerId)){fingers.set(e.pointerId,[e.clientX,e.clientY]);if(pinch){if(fingers.size<2)return;const [a,b]=[...fingers.values()],r=dist(a,b)/Math.max(pinch.d,1),m=[(a[0]+b[0])/2,(a[1]+b[1])/2],q=svg.getBoundingClientRect(),v=pinch.v;view.s=clamp(v.s*r,2,2000);const k=view.s/v.s;view.x=m[0]-q.left-(pinch.m[0]-q.left-v.x)*k;view.y=m[1]-q.top-(pinch.m[1]-q.top-v.y)*k;return drawPlan()}}
+ const raw=toWorld(e);
+ if(stroke){const all=(e.getCoalescedEvents?.()||[]).map(toWorld);for(const p of all.length?all:[raw]){const last=stroke[stroke.length-1];if(dist(last,p)*view.s<2)continue;stroke.push(p);if(stroke.erase&&layer==='walls'&&!onRoofs())rubWalls(last,p)}cursor=raw;return drawPlan()}
+ if(!drag&&(tool==='paint'||tool==='rub')){cursor=raw;return drawPlan()}
+ if(!drag){if(draft){cursor=snap(raw,draft[draft.length-1],null,e.shiftKey);drawPlan()}return}
+ if(drag.pan){view.x=e.clientX-drag.pan[0];view.y=e.clientY-drag.pan[1];return drawPlan()}
+ const f=found();if(!f)return;
+ if(drag.spread!==undefined){const t=clamp(dot(sub(raw,f.wall.start),wallDir(f.wall)),0,wallLen(f.wall));if(Math.abs(t-drag.spread)>.2){f.e.position=(t+drag.spread)/2;f.e.width=Math.abs(t-drag.spread)}return drawPlan()}
+ if(drag.name){const n=drag.name;
+  if(f.kind==='wall'){const other=n==='start'?f.e.end:f.e.start,p=snap(raw,other,f.e.id,e.shiftKey);if(dist(p,other)>.1)moveEnd(f.e,n,p)}
+  else if(f.kind==='opening'){const t=clamp(dot(sub(raw,f.wall.start),wallDir(f.wall)),0,wallLen(f.wall)),lo=f.e.position-f.e.width/2,hi=f.e.position+f.e.width/2,a=n==='low'?Math.min(t,hi-.2):lo,b=n==='low'?hi:Math.max(t,lo+.2);f.e.position=(a+b)/2;f.e.width=b-a}
+  else{const [i,j]=n.slice(1).split(',').map(Number),l=f.e.loops[i];l[j]=snap(raw,l[(j+l.length-1)%l.length],f.e.id,e.shiftKey)}}
+ else{const d=sub(raw,drag.body);if(!drag.moved&&len(d)*view.s<4)return;drag.moved=true;
+  if(f.kind==='wall'){const n=left(wallDir(drag.was)),k=dot(d,n);f.e.start=add(drag.was.start,n,k);f.e.end=add(drag.was.end,n,k);
+   for(const j of drag.joined){const o=storey().walls.find(w=>w.id===j.id),u=wallDir(o);moveEnd(o,j.k,add(j.p,u,k/dot(u,n)))}}
+  else if(f.kind==='opening')f.e.position=clamp(drag.was.position+dot(d,wallDir(f.wall)),f.e.width/2,wallLen(f.wall)-f.e.width/2);
+  else if(f.kind==='column')f.e.centre=add(drag.was.centre,d);
+  else f.e.loops=drag.was.loops.map(l=>l.map(p=>add(p,d)));
+  if(f.kind==='roof')f.e.at=[...add(drag.was.at,d),drag.was.at[2]]}
+ drawPlan()};
+const lift=e=>{fingers.delete(e.pointerId);if(pinch){if(!fingers.size)pinch=null;return true}return false};
+svg.onpointercancel=e=>{if(lift(e))return;if(stroke){if(rubbed)model=JSON.parse(rubbed);stroke=null}else if(drag?.before)model=JSON.parse(drag.before);drag=null;draw()};
+svg.onpointerup=e=>{if(lift(e))return;if(stroke)return strokes();const d=drag;drag=null;if(!d||d.pan)return;const f=found();if(f&&(d.name||d.moved))touched(f);commit(d.before)};
+svg.ondblclick=e=>{const n=e.target.dataset?.h,f=found();if(n&&n[0]==='v'&&f?.e.loops)change(()=>{const [i,j]=n.slice(1).split(',').map(Number);f.e.loops[i].splice(j,1);if(f.e.loops[i].length<3){if(i)f.e.loops.splice(i,1);else{f.l.splice(f.l.indexOf(f.e),1);pick=null}}})};
+svg.oncontextmenu=e=>e.preventDefault();
+svg.addEventListener('wheel',e=>{e.preventDefault();const b=svg.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,k=Math.exp(-e.deltaY*.0015),s=clamp(view.s*k,2,2000),r=s/view.s;view.x=x-(x-view.x)*r;view.y=y-(y-view.y)*r;view.s=s;drawPlan()},{passive:false});
+addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase();
+ if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();e.shiftKey?step(redo,undo):step(undo,redo)}else if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault();step(redo,undo)}
+ else if(k==='delete'||k==='backspace'){e.preventDefault();remove()}else if(k==='enter'&&draft&&tool!=='wall'){e.preventDefault();finish()}
+ else if(e.key==='['||e.key===']'){brush=clamp(brush*(e.key==='['?.8:1.25),.05,3);draw()}
+ else if(k==='escape'){if(draft)draft=null;else{tool='select';pick=null}draw()}});
+$('undo').onclick=()=>step(undo,redo);$('redo').onclick=()=>step(redo,undo);$('fit').onclick=()=>{fit();draw()};
+const sizes=new ResizeObserver(()=>model&&drawPlan());sizes.observe(svg);
+
+send('/data').then(d=>{plans=d.plans;model=load(d.result);lastThickness=d.thickness||.1;saved=JSON.stringify(model);
+ let x=0,y=0;for(const s of model.storeys)for(const w of s.walls){const a=4*Math.atan2(...wallDir(w).toReversed()),l=wallLen(w);x+=l*Math.cos(a);y+=l*Math.sin(a)}axis=Math.atan2(y,x)/4;
+ fit();draw();say(d.edited?'Your earlier corrections are loaded':'Nothing changed yet')}).catch(e=>say('Could not load: '+e.message,true));
+}</script></body></html>

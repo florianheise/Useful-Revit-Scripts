@@ -2,7 +2,19 @@ import random
 
 import pytest
 
-from pc2rvt_addin.plan import clean_loop, column_outline, fraction_inside, nearest, round_size, size_name, slope_edge
+from pc2rvt_addin.plan import (
+    clean_loop,
+    column_outline,
+    decimals,
+    fraction_inside,
+    height_groups,
+    nearest,
+    round_size,
+    size_name,
+    slope_edge,
+    unused_name,
+    wall_type_name,
+)
 from pc2rvt_addin.tiles import make_tiles, read_tile
 
 
@@ -76,3 +88,28 @@ def test_column_outline_turns_with_the_building():
     assert corners[2] == pytest.approx((9.9, 20.3))
     ring = column_outline(dict(column, width=0.4, depth=0.4, round=True))
     assert all(((x - 10) ** 2 + (y - 20) ** 2) ** 0.5 == pytest.approx(0.2) for x, y in ring)
+
+
+def test_roofs_of_about_the_same_height_share_a_level():
+    heights = [8.42, 5.57, 5.06, 5.12, 6.16, 6.18]
+    assert height_groups(heights, 0.6) == [(5.06, [2, 3, 1]), (6.16, [4, 5]), (8.42, [0])]
+    assert height_groups([], 0.6) == []
+
+
+def test_unused_name():
+    assert unused_name("Roof", ["Level 1"]) == "Roof"
+    assert unused_name("Roof", ["Roof", "Roof 2"]) == "Roof 3"
+
+
+def test_wall_types_are_named_after_their_thickness():
+    assert wall_type_name(round_size(0.1124)) == "Existing 110 mm"
+    assert wall_type_name(round_size(0.2876)) == "Existing 290 mm"
+
+
+def test_whole_numbers_from_the_browser_become_decimals():
+    # IronPython 2.7 cannot format 1 with two decimals.
+    data = {"walls": [{"confidence": 1, "start": [0, 2.5], "under_roof": [0, 3], "thickness_measured": True}], "engine": "1"}
+    wall = decimals(data)["walls"][0]
+    assert [type(v) for v in [wall["confidence"]] + wall["start"]] == [float] * 3
+    assert [type(v) for v in wall["under_roof"]] == [int] * 2
+    assert wall["thickness_measured"] is True and decimals(data)["engine"] == "1"
