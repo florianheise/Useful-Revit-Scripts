@@ -13,6 +13,26 @@ def nearest(value, options, key):
     return best
 
 
+def height_groups(heights, reach):
+    """Heights that can share a level, as [(lowest, indexes)], from the bottom up."""
+    groups = []
+    for k in sorted(range(len(heights)), key=lambda k: heights[k]):
+        if groups and heights[k] - groups[-1][0] <= reach:
+            groups[-1][1].append(k)
+        else:
+            groups.append((heights[k], [k]))
+    return groups
+
+
+def unused_name(name, taken):
+    """The name itself, or with the first free number behind it."""
+    number, result = 1, name
+    while result in taken:
+        number += 1
+        result = "{} {}".format(name, number)
+    return result
+
+
 def size_name(name, sizes):
     """Name of a type made to size, such as "Single 920 x 2040 mm (scan)"."""
     return "{} {} mm (scan)".format(name, " x ".join("{:.0f}".format(s * 1000) for s in sizes))

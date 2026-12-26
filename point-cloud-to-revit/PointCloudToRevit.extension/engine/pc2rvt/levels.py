@@ -37,6 +37,10 @@ class Storey:
 def _solid_mask(xy, grid, settings):
     """Plan cells covered by a horizontal surface, without thin lines such as walls."""
     grow = max(1, int(np.ceil(settings.spacing / grid.cell)))
+    if settings.density:
+        # Bridge the cells that a sparse scan leaves empty by chance.
+        empty = np.exp(-settings.density * grid.cell**2)
+        grow = max(grow, 1 + (empty > 0.2) + (empty > 0.45))
     mask = ndimage.binary_closing(np.pad(grid.mask(xy), grow), iterations=grow)
     return ndimage.binary_opening(mask, np.ones((5, 5)))[grow:-grow, grow:-grow]
 
@@ -50,7 +54,7 @@ def find_surfaces(points, grid, settings):
     smooth = np.convolve(counts, np.ones(3), "same")
     # Walls put a steady number of points at every height. Remove that background.
     background = ndimage.median_filter(smooth, size=int(0.4 / settings.level_bin) | 1)
-    strength = (smooth - background) * settings.spacing**2
+    strength = (smooth - background) * settings.point_area
 
     surfaces = []
     half_window = int(round(0.06 / settings.level_bin))
@@ -108,7 +112,7 @@ def find_storeys(points, surfaces, grid, settings):
             if len(over):
                 near_floor = ndimage.binary_dilation(cells, iterations=int(0.5 / grid.cell))
                 over = over[grid.sample(near_floor, over[:, :2])]
-            if len(over) * settings.spacing**2 < 2.0:
+            if len(over) * settings.point_area < 2.0:
                 continue
             ceiling_z = float(np.percentile(over[:, 2], 99))
             if ceiling_z - surface.z < settings.min_storey_height:

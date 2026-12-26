@@ -1,6 +1,7 @@
 """Small geometry helpers shared by the floor and wall detectors."""
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 
 def thin(points, size):
@@ -16,6 +17,13 @@ def thin(points, size):
     return np.stack(
         [np.bincount(inverse, weights=points[:, k]) / counts for k in range(3)], axis=1
     )
+
+
+def surface_density(points, sample=20000):
+    """Points per square metre of scanned surface, typical for the cloud."""
+    chosen = points[np.linspace(0, len(points) - 1, min(sample, len(points))).astype(int)]
+    reach = cKDTree(points).query(chosen, 9)[0][:, 8]
+    return float(8 / np.pi / np.median(reach) ** 2)
 
 
 class Grid:

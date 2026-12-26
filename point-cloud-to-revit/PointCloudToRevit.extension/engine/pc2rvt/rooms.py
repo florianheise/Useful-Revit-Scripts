@@ -34,7 +34,7 @@ def _slices(points, grid, settings, low, high):
     smallest = 0.5 / grid.cell**2
     for z in np.arange(low, high, SLICE):
         a, b = np.searchsorted(band[:, 2], (z - 0.03, z + 0.03))
-        if (b - a) * settings.spacing**2 < 0.25:
+        if (b - a) * settings.point_area < 0.25:
             continue
         mask = _large(_solid_mask(band[a:b, :2], grid, settings), smallest)
         if mask.any():
@@ -193,13 +193,8 @@ def _edge_direction(room, edge, size):
     return (np.arctan2(gy[i, j], gx[i, j]) + np.pi / 2) % np.pi
 
 
-def closed_rooms(rooms, walls):
-    """Plan cells with walls all round, as (labels, count).
-
-    Doorways are closed first. What still leaks out is tried again with wider
-    openings, such as a garage door.
-    """
-    grid = rooms.grid
+def wall_cells(walls, grid):
+    """Plan cells that the walls take up."""
     solid = np.zeros(grid.shape, bool)
     for wall in walls:
         t = np.arange(-0.15, wall.length + 0.15, grid.cell / 2)
@@ -207,6 +202,17 @@ def closed_rooms(rooms, walls):
         for d in np.arange(-half, half + grid.cell / 2, grid.cell / 2):
             ij = grid.index(wall.start + t[:, None] * wall.direction + d * wall.normal)
             solid[ij[:, 0], ij[:, 1]] = True
+    return solid
+
+
+def closed_rooms(rooms, walls):
+    """Plan cells with walls all round, as (labels, count).
+
+    Doorways are closed first. What still leaks out is tried again with wider
+    openings, such as a garage door.
+    """
+    grid = rooms.grid
+    solid = wall_cells(walls, grid)
     result, number, closed_once = np.zeros(grid.shape, int), 0, None
     for opening, smallest in ((0.9, 1.0), (2.0, 8.0), (3.2, 8.0), (5.0, 8.0)):
         size = int(opening / 2 / grid.cell)

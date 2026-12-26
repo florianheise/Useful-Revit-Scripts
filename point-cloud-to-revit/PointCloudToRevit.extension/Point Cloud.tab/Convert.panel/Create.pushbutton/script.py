@@ -70,7 +70,19 @@ if count:
         script.exit()
     columns = picked == ADD
 
-roof = None
+ceiling = None
+count = sum(len(storey["ceilings"]) for storey in result["storeys"])
+if count:
+    NO_CEILINGS = "Do not create ceilings"
+    ceilings = dict((build.type_name(t), t) for t in build.ceiling_types(doc))
+    picked = forms.SelectFromList.show(
+        [NO_CEILINGS] + sorted(ceilings), title="Type for the {} ceilings found".format(count)
+    )
+    if not picked:
+        script.exit()
+    ceiling = ceilings.get(picked)
+
+roof, roof_levels = None, False
 if result["roofs"]:
     NO_ROOFS = "Do not create roofs"
     roofs = dict((build.type_name(t), t) for t in build.roof_types(doc))
@@ -80,6 +92,11 @@ if result["roofs"]:
     if not picked:
         script.exit()
     roof = roofs.get(picked)
+    ADD, LEAVE = "Add levels at the roof heights", "Use the levels already there"
+    picked = forms.CommandSwitchWindow.show([ADD, LEAVE], message="Levels for the roofs")
+    if not picked:
+        script.exit()
+    roof_levels = picked == ADD
 
 NEW, EXISTING = "Create a level at each scanned floor", "Use the nearest existing level with an offset"
 levels = EXISTING
@@ -89,7 +106,18 @@ if result["storeys"] and not result["levels_given"]:
         script.exit()
 
 report = build.build(
-    doc, result, [types[n] for n in names], floors[floor], roof, minimum, levels == NEW, openings, columns
+    doc,
+    result,
+    [types[n] for n in names],
+    floors[floor],
+    roof,
+    minimum,
+    levels == NEW,
+    openings,
+    columns,
+    ceiling,
+    roof_levels,
 )
+jobs.write_report(folder, report)
 for line in report:
     print(line)

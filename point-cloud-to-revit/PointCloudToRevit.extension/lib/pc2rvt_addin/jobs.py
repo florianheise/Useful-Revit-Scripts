@@ -38,6 +38,13 @@ def read_json(path):
         return json.load(f)
 
 
+def write_report(folder, lines):
+    """Keep what Create reported beside the result, under the time it ran."""
+    name = "create-report-{}.txt".format(time.strftime(NAME))
+    with io.open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+        f.write(u"\n".join(lines) + u"\n")
+
+
 def latest_result(document_key):
     """(folder, result) of the newest finished job for this model, or None."""
     if not os.path.isdir(JOBS):

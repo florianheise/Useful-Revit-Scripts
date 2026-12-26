@@ -5,8 +5,9 @@ from dataclasses import dataclass, fields
 
 @dataclass
 class Settings:
-    # Point spacing after thinning. Raised automatically for sparser scans.
+    # Point spacing after thinning.
     spacing: float = 0.025
+    density: float = 0.0  # points per m2 of surface after thinning, 0 to measure it
 
     # Floors and ceilings
     level_bin: float = 0.01
@@ -33,6 +34,11 @@ class Settings:
     roof_cell: float = 0.10
     min_roof_area: float = 6.0
     max_roof_angle: float = 70.0
+
+    @property
+    def point_area(self):
+        """Surface that one point stands for at least. More in a scan with gaps between points."""
+        return max(self.spacing**2, 0.5 / self.density if self.density else 0.0)
 
     @classmethod
     def from_dict(cls, values):

@@ -354,7 +354,11 @@ def _outlines(points, plane, meets, settings):
         if len(loop) < 3:
             continue
         loop = square_up(loop, 0.0, lines, snap=0.35, snap_angle=np.radians(8))
-        result.append(_drop_nicks(loop, 0.3) @ turn)
+        loop = _drop_nicks(loop, 0.3)
+        # Two sides can end in the same corner, and Revit takes no side without length.
+        loop = loop[np.hypot(*(loop - np.roll(loop, 1, axis=0)).T) > 0.01]
+        if len(loop) >= 3:
+            result.append(loop @ turn)
     return result
 
 

@@ -6,6 +6,9 @@ import struct
 import zlib
 
 import numpy as np
+from scipy.spatial import cKDTree
+
+from .geometry import inside
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>Point cloud preview</title>
 <style>
@@ -55,7 +58,7 @@ def _plan(points, storey):
     )
 
 
-def _drawing(band, floors, walls, roofs, columns=()):
+def _drawing(band, floors, walls, roofs, columns=(), ceilings=()):
     if not len(band):
         return ""
     low, high = band.min(axis=0) - 0.5, band.max(axis=0) + 0.5
@@ -143,6 +146,15 @@ def _drawing(band, floors, walls, roofs, columns=()):
                 column["confidence"],
             )
         )
+    for ceiling in ceilings:
+        loops = ceiling["outline"]
+        path = " ".join("M" + " L".join(xy(p) for p in loop) + " Z" for loop in loops)
+        x, y = xy(_label_place(loops)).split(",")
+        parts.append(
+            '<path d="%s" fill="#0a8f8f" fill-opacity=".2" fill-rule="evenodd" stroke="#0a6b6b" stroke-width=".04"/>'
+            '<text x="%s" y="%s" font-size=".35" text-anchor="middle">%.3f</text>'
+            % (path, x, y, ceiling["elevation"])
+        )
     for number, roof in enumerate(roofs, 1):
         outline = np.array(roof["outline"])
         middle = xy(outline.mean(axis=0)).split(",")
@@ -160,6 +172,33 @@ def _drawing(band, floors, walls, roofs, columns=()):
                 '<circle cx="%s" cy="%s" r=".12" fill="#b85200"/>' % (x0, y0, x1, y1, x1, y1)
             )
     return "".join(parts) + "</svg>"
+
+
+def _label_place(loops):
+    """A point well inside an outline."""
+    outer = np.array(loops[0])
+    low, high = outer.min(axis=0), outer.max(axis=0)
+    x, y = np.meshgrid(*(np.linspace(low[k], high[k], 40)[1:-1] for k in (0, 1)))
+    places = np.stack([x.ravel(), y.ravel()], axis=1)
+    within = inside(outer, places)
+    for hole in loops[1:]:
+        within &= ~inside(np.array(hole), places)
+    if not within.any():
+        return outer.mean(axis=0)
+    edge = np.vstack([np.linspace(a, b, 30) for loop in loops for a, b in zip(loop, np.roll(loop, -1, axis=0))])
+    places = places[within]
+    return places[cKDTree(edge).query(places)[0].argmax()]
+
+
+def _ceiling_section(points, storey):
+    ceilings = storey["ceilings"]
+    if not ceilings:
+        return ""
+    low, high = [f(c["elevation"] for c in ceilings) for f in (min, max)]
+    seen = points[(points[:, 2] > low - 0.1) & (points[:, 2] < high + 0.1), :2]
+    return "<h3>Ceilings, with their elevation in metres</h3>" + _drawing(
+        seen, [], storey["walls"], [], ceilings=ceilings
+    )
 
 
 def _roof_section(points, roofs):
@@ -187,7 +226,7 @@ def write_preview(path, points, result):
         slab = storey["slab_thickness"]
         body.append(
             "<h2>%s %d</h2>%s<table><tr><th>Elevation<td>%.3f m<tr><th>Floor to ceiling<td>%.3f m"
-            "<tr><th>Slab thickness<td>%s<tr><th>Walls<td>%d<tr><th>Doors<td>%d<tr><th>Windows<td>%d<tr><th>Columns<td>%d<tr><th>Floor areas<td>%d</table>"
+            "<tr><th>Slab thickness<td>%s<tr><th>Walls<td>%d<tr><th>Doors<td>%d<tr><th>Windows<td>%d<tr><th>Columns<td>%d<tr><th>Floor areas<td>%d<tr><th>Ceilings<td>%d</table>%s"
             % (
                 "Room off the main level," if storey["annex"] else "Level",
                 number,
@@ -202,6 +241,8 @@ def write_preview(path, points, result):
                 ),
                 len(storey["columns"]),
                 len(storey["floors"]),
+                len(storey["ceilings"]),
+                _ceiling_section(points, storey),
             )
         )
     if result["roofs"]:

@@ -2,7 +2,17 @@ import random
 
 import pytest
 
-from pc2rvt_addin.plan import clean_loop, column_outline, fraction_inside, nearest, round_size, size_name, slope_edge
+from pc2rvt_addin.plan import (
+    clean_loop,
+    column_outline,
+    fraction_inside,
+    height_groups,
+    nearest,
+    round_size,
+    size_name,
+    slope_edge,
+    unused_name,
+)
 from pc2rvt_addin.tiles import make_tiles, read_tile
 
 
@@ -76,3 +86,14 @@ def test_column_outline_turns_with_the_building():
     assert corners[2] == pytest.approx((9.9, 20.3))
     ring = column_outline(dict(column, width=0.4, depth=0.4, round=True))
     assert all(((x - 10) ** 2 + (y - 20) ** 2) ** 0.5 == pytest.approx(0.2) for x, y in ring)
+
+
+def test_roofs_of_about_the_same_height_share_a_level():
+    heights = [8.42, 5.57, 5.06, 5.12, 6.16, 6.18]
+    assert height_groups(heights, 0.6) == [(5.06, [2, 3, 1]), (6.16, [4, 5]), (8.42, [0])]
+    assert height_groups([], 0.6) == []
+
+
+def test_unused_name():
+    assert unused_name("Roof", ["Level 1"]) == "Roof"
+    assert unused_name("Roof", ["Roof", "Roof 2"]) == "Roof 3"
