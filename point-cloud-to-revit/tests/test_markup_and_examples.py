@@ -181,3 +181,26 @@ def test_painted_edges_are_drawn_to_the_walls():
     stroke = [[0.5, y] if k % 2 else [3.5, y] for k, y in enumerate(np.arange(0.5, 2.6, 0.5))]
     (shape,) = paint([], [[0.5, 0.5]] + stroke + [[0.5, 2.5], [0.5, 0.5], [3.5, 0.5], [3.5, 2.5]], 0.47, False, 0.0, walls)
     assert polygon_area(shape[0]) == pytest.approx(12, abs=0.4)
+
+
+def test_aerial_picture_is_kept_and_removed(finished_job, page):
+    assert ask(page, "/data")["aerial"] is None
+    aerial = {"image": "data:image/jpeg;base64,AAAA", "w": 40, "h": 30, "turn": [0.1, 0.02], "at": [5, 6], "lined_up": True}
+    ask(page, "/aerial", aerial)
+    assert ask(page, "/data")["aerial"] == aerial
+    for wrong in ({"image": "https://example.com/a.jpg"}, {"at": [5]}):
+        with pytest.raises(urllib.error.HTTPError):
+            ask(page, "/aerial", {**aerial, **wrong})
+    ask(page, "/aerial", None)
+    assert ask(page, "/data")["aerial"] is None
+
+
+def test_page_builds_a_roof_from_lines(finished_job, page):
+    corners = [[0, 0], [12, 0], [12, 8], [0, 8]]
+    lines = [[a, b] for a, b in zip(corners, corners[1:] + corners[:1])]
+    lines += [[[4, 4], [8, 4]], [[0, 0], [4, 4]], [[0, 8], [4, 4]], [[12, 0], [8, 4]], [[12, 8], [8, 4]]]
+    made = ask(page, "/roof", {"lines": lines, "roofs": []})
+    assert len(made["roofs"]) == 4 and made["replaced"] == []
+    result = ask(page, "/data")["result"]
+    result["roofs"] += made["roofs"]
+    ask(page, "/save", {**result, "roof_lines": lines})

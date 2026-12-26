@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .curves import line_of
 from .job import load_scan
+from .rooflines import rebuild, scanned_slopes
 from .sketch import paint, parts_of, trace_wall
 
 PATIENCE = 300  # seconds without a sign of the page. Browsers slow down hidden pages.
@@ -98,6 +99,29 @@ def check(edited, original):
         numbers(roof["slope"], *(roof["downhill"] or ()))
 
 
+def picture(folder):
+    """The aerial picture that was pasted into the page, or None."""
+    try:
+        return read(folder, "aerial.json")
+    except (OSError, ValueError):
+        return None
+
+
+def keep_picture(folder, aerial):
+    """Save the aerial picture and its place on the plan, or remove it if there is none."""
+    target = os.path.join(folder, "aerial.json")
+    if not aerial:
+        if os.path.isfile(target):
+            os.remove(target)
+        return
+    values = [*aerial["turn"], *aerial["at"], aerial["w"], aerial["h"]]
+    if len(values) != 6 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+        raise ValueError("the place of the picture is damaged")
+    if not aerial["image"].startswith(("data:image/jpeg;base64,", "data:image/png;base64,")):
+        raise ValueError("this is not a picture")
+    write(folder, "aerial.json", {k: aerial[k] for k in ("image", "w", "h", "turn", "at", "lined_up")})
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -107,10 +131,19 @@ class _Server(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(24)
         self.seen = time.monotonic()
         self.writing = threading.Lock()
+        self.looking = threading.Lock()
+        self._slopes = None
 
     @functools.cached_property
     def scan(self):
         return load_scan(os.path.join(self.folder, "scan.npz"))
+
+    def slopes(self):
+        with self.looking:  # finding them takes seconds, so never do it twice
+            if self._slopes is None:
+                self._slopes = scanned_slopes(self.scan)
+                self.seen = time.monotonic()
+            return self._slopes
 
     @property
     def address(self):
@@ -164,7 +197,13 @@ class _Handler(BaseHTTPRequestHandler):
                     "edited": edited,
                     "plans": read(folder, "plans.json"),
                     "thickness": read(folder, "job.json").get("settings", {}).get("default_wall_thickness"),
+                    "aerial": picture(folder),
                 }
+            elif self.path == "/aerial":
+                keep_picture(folder, json.loads(body))
+                answer = {}
+            elif self.path == "/roof":
+                answer = rebuild(self.server.slopes(), **json.loads(body))
             elif self.path == "/wall":
                 answer = trace_wall(self.server.scan, **json.loads(body))
             elif self.path == "/stroke":
@@ -209,7 +248,7 @@ def serve(folder, open_page=webbrowser.open, patience=PATIENCE):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     open_page(server.address)
     try:
-        while time.monotonic() - server.seen < patience:
+        while time.monotonic() - server.seen < patience or server.looking.locked():
             time.sleep(min(1.0, patience / 4))
     finally:
         server.shutdown()

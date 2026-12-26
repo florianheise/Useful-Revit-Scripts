@@ -37,6 +37,8 @@ const COLOURS={green:'#1c7c54',orange:'#d98200',red:'#c62f2f'},MM=1000;
 let bending=false,brush=.4,stroke=null,rubbed=null,fingers=new Map(),pinch=null,penUsed=0;
 let model,plans,tab=0,layer='walls',tool='select',pick=null,draft=null,drag=null,cursor=null;
 let view={s:40,x:0,y:0},undo=[],redo=[],saved='',next=1,axis=0,lastThickness=.1,gone=false;
+// The aerial picture: a pixel (x, y) lies at `at` + `turn` times x - iy, as complex numbers.
+let aerial=null,aerialUrl='',opacity=.75,pairs=null,busyRoof=false;
 
 /* ---------- geometry ---------- */
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],add=(a,b,k=1)=>[a[0]+k*b[0],a[1]+k*b[1]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1],
@@ -69,7 +71,7 @@ const pull=(a,b,p,near)=>{const g=bulgeOf(a,p,b);return Math.abs(g)*dist(a,b)/2<
 const bendWall=(w,g)=>{const before=wallLen(w);w.middle=g?topOf(w.start,w.end,g):null;const k=wallLen(w)/before;w.openings?.forEach(o=>o.position*=k)};
 
 /* ---------- the model: result.json with ids, roofs as planes ---------- */
-const load=r=>{r=structuredClone(r);
+const load=r=>{r=structuredClone(r);r.roof_lines??=[];
  r.roofs.forEach(f=>{f.id=next++;f.loops=[f.outline.map(p=>[p[0],p[1]])];const d=f.downhill||[0,0],p=f.outline[0];f.at=[p[0],p[1],p[2]];f.down=d;delete f.outline;delete f.downhill});
  r.storeys.forEach(s=>{s.floors=s.floors.map(loops=>({id:next++,loops}));
   s.ceilings.forEach(c=>{c.id=next++;c.loops=c.outline;delete c.outline});s.columns.forEach(c=>c.id=next++);
@@ -94,7 +96,7 @@ const save=()=>{clearTimeout(timer);say('Saving');timer=setTimeout(async()=>{if(
  catch(e){say(e.message.includes('fetch')||e.message.includes('Network')?'Not saved: click Mark up in Revit again':'Not saved: '+e.message,true)}busy=false},350)};
 const change=f=>{const before=JSON.stringify(model);f();commit(before)};
 const commit=before=>{if(JSON.stringify(model)===before)return draw();undo.push(before);if(undo.length>100)undo.shift();redo=[];save();draw()};
-const step=(from,to)=>{if(!from.length)return;to.push(JSON.stringify(model));model=JSON.parse(from.pop());if(!found())pick=null;save();draw()};
+const step=(from,to)=>{if(!from.length)return;draft=null;to.push(JSON.stringify(model));model=JSON.parse(from.pop());if(!found())pick=null;save();draw()};
 setInterval(()=>send('/ping').then(()=>{if(gone){gone=false;save()}}).catch(()=>{gone=true;say('Connection lost. Click Mark up in Revit again',true)}),20000);
 addEventListener('beforeunload',e=>{if(JSON.stringify(model)!==saved)e.preventDefault()});
 
@@ -120,19 +122,22 @@ const corners=(w,t0=0,t1=wallLen(w),grow=0)=>{const l=wallLine(w),h=w.thickness/
 const colour=w=>w.confidence>=.75?COLOURS.green:w.confidence>=.5?COLOURS.orange:COLOURS.red;
 const columnLoop=c=>{const u=[Math.cos(c.angle),Math.sin(c.angle)],n=left(u);return (c.round?Array.from({length:20},(_,i)=>[Math.cos(i*Math.PI/10),Math.sin(i*Math.PI/10)]):[[1,1],[-1,1],[-1,-1],[1,-1]]).map(p=>add(add(c.centre,u,p[0]*c.width/2),n,p[1]*c.depth/2))};
 const handle=(p,name,small)=>{const [x,y]=toScreen(p);return `<circle cx="${x}" cy="${y}" r="${small?5:7}" fill="${small?'#fff':'#1769e0'}" stroke="#1769e0" stroke-width="2" data-h="${name}" style="cursor:move"/>`};
-const drawPlan=()=>{let o='';const im=image();if(im){const [x,y]=toScreen([im.x,im.y+im.h]);o+=`<image x="${x}" y="${y}" width="${im.w*view.s}" height="${im.h*view.s}" preserveAspectRatio="none" href="${im.png}"/>`}
+const drawPlan=()=>{let o='';const im=image();if(im&&!(pairs&&pairs.length%2===0)){const [x,y]=toScreen([im.x,im.y+im.h]);o+=`<image x="${x}" y="${y}" width="${im.w*view.s}" height="${im.h*view.s}" preserveAspectRatio="none" href="${im.png}"/>`}
+ if(aerial&&onRoofs()&&!(pairs&&pairs.length%2)){const [kr,ki]=aerial.turn,s=view.s,[x,y]=toScreen(aerial.at);o+=`<image id="aerial" width="${aerial.w}" height="${aerial.h}" opacity="${pairs?1:opacity}" transform="matrix(${s*kr},${-s*ki},${s*ki},${s*kr},${x},${y})" pointer-events="none" href="${aerialUrl}"/>`}
  const f=found();
+ if(pairs){if(pairs.length%2)for(const r of model.roofs)o+=`<path d="${path(r.loops)}" fill="none" stroke="#b85200" stroke-opacity=".6"/>`;pairs.forEach((p,i)=>{if(i%2===pairs.length%2)o+=handle(i%2?p:onPlan(p),'')});svg.style.cursor='crosshair';svg.innerHTML=o;return}
  if(!onRoofs()){const live=layer==='walls';
   for(const w of storey().walls){const c=live?colour(w):'#69737d',sel=pick===w.id;
    o+=`<polygon points="${pts(corners(w))}" fill="${c}" fill-opacity="${live?.45:.2}" stroke="${sel?'#1769e0':c}" stroke-width="${sel?3:1.3}" ${w.thickness_measured?'':'stroke-dasharray="5 3"'} ${live?`data-id="${w.id}" style="cursor:pointer"`:'pointer-events="none"'}/>`;
    if(live)for(const q of w.openings){const s=pick===q.id;o+=`<polygon points="${pts(corners(w,q.position-q.width/2,q.position+q.width/2,Math.max(0,.05-w.thickness/2)))}" fill="${q.kind==='door'?'#fff':'#c9eef7'}" stroke="${s?'#1769e0':q.kind==='door'?'#7a3ea8':'#0e8fb3'}" stroke-width="${s?3:1.6}" data-id="${q.id}" style="cursor:pointer"/>`}}
   for(const c of storey().columns)o+=`<polygon points="${pts(columnLoop(c))}" fill="#1d2733" stroke="${pick===c.id?'#1769e0':'none'}" stroke-width="3" ${live?`data-id="${c.id}" style="cursor:pointer"`:'pointer-events="none"'}/>`}
  const base=onRoofs()?'#b85200':layer==='floors'?'#2f6fd0':'#0a6b6b';
- for(const p of polys()){const s=pick===p.id,bad=p.loops.some(crosses);o+=`<path d="${path(p.loops)}" fill="${base}" fill-opacity="${s?.28:.13}" fill-rule="evenodd" stroke="${bad?'#c62f2f':s?'#1769e0':base}" stroke-width="${s||bad?3:1.6}" data-id="${p.id}" style="cursor:pointer"/>`;
+ for(const p of polys()){const s=pick===p.id,bad=p.loops.some(crosses);o+=`<path d="${path(p.loops)}" fill="${base}" fill-opacity="${s?.28:tool==='lines'?0:.13}" fill-rule="evenodd" stroke="${bad?'#c62f2f':s?'#1769e0':base}" stroke-width="${s||bad?3:1.6}" data-id="${p.id}" style="cursor:pointer"/>`;
   if(layer!=='floors'||onRoofs()){const l=p.loops[0],m=toScreen(l.reduce((a,b)=>add(a,b),[0,0]).map(v=>v/l.length));o+=`<text x="${m[0]}" y="${m[1]}" text-anchor="middle" font-size="13" pointer-events="none">${onRoofs()?(Math.atan(p.slope)*180/Math.PI).toFixed(1)+'°':p.elevation.toFixed(3)}</text>`}}
  if(f&&tool==='select'){if(f.kind==='wall')o+=handle(f.e.start,'start')+handle(f.e.end,'end')+handle(wallLine(f.e).at(wallLen(f.e)/2),'bend',true);
   if(f.kind==='opening'){const u=wallLine(f.wall);for(const k of [-1,1])o+=handle(u.at(f.e.position+k*f.e.width/2),k<0?'low':'high')}
   if(f.e.loops)f.e.loops.map(shapeOf).forEach((l,i)=>l.forEach((c,j)=>{o+=handle(topOf(c.p,l[(j+1)%l.length].p,c.g),`${c.g||bending?'b':'m'}${i},${j}`,true)+handle(c.p,`v${i},${j}`)}))}
+ if(onRoofs()){for(const [i,l] of model.roof_lines.entries()){const [a,b]=l.map(toScreen);for(const [c,w] of [['#fff',6],['#d0006f',3]])o+=`<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${c}" stroke-width="${w}" stroke-linecap="round" pointer-events="none"/>`;for(const p of [a,b])o+=`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="#fff" stroke="#d0006f" stroke-width="2" pointer-events="none"/>`}}
  if(draft){const l=tool==='arc'&&draft.length===2&&cursor?curved(draft[0],topOf(...draft,pull(...draft,cursor,.02)),draft[1]):[...draft,...(cursor?[cursor]:[])];o+=`<polyline points="${pts(l)}" fill="none" stroke="#1769e0" stroke-width="2.5"/>`+draft.map(p=>handle(p,'')).join('');
   if(tool==='arc'&&draft.length===2){const k=arcOf(l[0],l[l.length>>1],l[l.length-1]);if(k&&l.length>2){const m=toScreen(l[l.length>>1]);o+=`<text x="${m[0]+8}" y="${m[1]-8}" font-size="14" font-weight="600" stroke="#fff" stroke-width="4" paint-order="stroke">R ${Math.round(k.r*MM)} mm</text>`}}
   else if(l.length>1){const a=l[l.length-2],b=l[l.length-1],m=toScreen(add(a,sub(b,a),.5));o+=`<text x="${m[0]+8}" y="${m[1]-8}" font-size="14" font-weight="600" stroke="#fff" stroke-width="4" paint-order="stroke">${Math.round(dist(a,b)*MM)} mm</text>`}}
@@ -140,14 +145,47 @@ const drawPlan=()=>{let o='';const im=image();if(im){const [x,y]=toScreen([im.x,
  if(stroke){const erase=stroke.erase;o+=`<polyline points="${pts(stroke.length>1?stroke:[stroke[0],stroke[0]])}" fill="none" stroke="${erase?'#c62f2f':'#1769e0'}" stroke-opacity="${wide||erase?.35:1}" stroke-width="${wide||erase?2*brushSize()*view.s:3}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`}
  else if(cursor&&(tool==='paint'||tool==='rub')){const [x,y]=toScreen(cursor);o+=`<circle cx="${x}" cy="${y}" r="${brushSize()*view.s}" fill="none" stroke="${tool==='rub'?'#c62f2f':'#1769e0'}" stroke-width="1.5" pointer-events="none"/>`}
  svg.style.cursor=tool==='select'?'':'crosshair';svg.innerHTML=o};
+/* ---------- aerial picture ---------- */
+const times=(a,b)=>[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]],over=(a,b)=>{const q=dot(b,b)||1e-12;return times(a,[b[0]/q,-b[1]/q])};
+const onPlan=p=>add(aerial.at,times(aerial.turn,[p[0],-p[1]])),onPicture=p=>{const z=over(sub(p,aerial.at),aerial.turn);return [z[0],-z[1]]};
+// A short address, because the picture is drawn again with every movement.
+const showAerial=async()=>{URL.revokeObjectURL(aerialUrl);aerialUrl=aerial?URL.createObjectURL(await (await fetch(aerial.image)).blob()):''};
+const keepAerial=()=>send('/aerial',aerial).then(()=>say(aerial?'Picture saved with this job':'Picture removed')).catch(e=>say('Picture not saved: '+e.message,true));
+const takePicture=async file=>{let map;try{map=await createImageBitmap(file)}catch{return say('This file is not a picture that the browser can read',true)}
+ const k=Math.min(1,3000/Math.max(map.width,map.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(map.width*k));c.height=Math.max(1,Math.round(map.height*k));
+ const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(map,0,0,c.width,c.height);
+ // North up and as large as the scan, until it is lined up.
+ const i=plans.roofs,s=Math.min(i.w/c.width,i.h/c.height);aerial={image:c.toDataURL('image/jpeg',.88),w:c.width,h:c.height,turn:[s,0],at:[i.x+i.w/2-s*c.width/2,i.y+i.h/2+s*c.height/2],lined_up:false};
+ tab=model.storeys.length;tool='select';pick=draft=null;pairs=[];await showAerial();fit();draw();keepAerial()};
+const PAIRS=['Picture: click a roof corner that you can also find on the scan.','Scan: click the same corner here.','Picture: click a second corner, as far from the first as you can.','Scan: click the same second corner here.'];
+const pairUp=p=>{pairs.push(pairs.length%2?p:onPicture(p));if(pairs.length<4)return draw();
+ const z=p=>[p[0],-p[1]],[a,A,b,B]=pairs;pairs=null;if(dist(a,b)<5||dist(A,B)<.5){say('The two corners are too close together. Line it up again',true);return draw()}
+ aerial.turn=over(sub(B,A),sub(z(b),z(a)));aerial.at=sub(A,times(aerial.turn,z(a)));aerial.lined_up=true;tool='lines';draw();keepAerial()};
+// Lines join at ends, then on other lines, then at the corners of the present roofs.
+const snapLine=(p,from,free)=>{if(free)return p;const near=12/view.s;let best=null,off=near;const ends=[...model.roof_lines.flat(),...(draft||[])];
+ for(const e of ends)if(dist(e,p)<off){off=dist(e,p);best=e}if(best)return [...best];
+ let line=null;off=near;for(const [a,b] of model.roof_lines){const u=unit(sub(b,a)),d=sub(p,a),t=dot(d,u),q=Math.abs(cross(u,d));if(t>0&&t<dist(a,b)&&q<off){off=q;line={p:a,u}}}
+ let way=null;if(from&&dist(p,from)>.02){const a=Math.atan2(p[1]-from[1],p[0]-from[0]),q=Math.PI/4,k=axis+Math.round((a-axis)/q)*q;if(Math.abs(Math.atan2(Math.sin(a-k),Math.cos(a-k)))<.05)way={p:from,u:[Math.cos(k),Math.sin(k)]}}
+ if(line&&way){const m=meet(line.p,line.u,way.p,way.u);if(m&&dist(m,p)<2*near)return m}
+ const on=line||way;return on?add(on.p,on.u,dot(sub(p,on.p),on.u)):p};
+const buildRoof=async()=>{if(busyRoof)return;busyRoof=true;say('Working out heights from the scan');drawSide();
+ try{const r=await send('/roof',{lines:model.roof_lines,roofs:pack(model).roofs}),gone=r.replaced.map(k=>model.roofs[k].id);
+  busyRoof=false;change(()=>{const lines=r.open.length?model.roof_lines:[];const made=load({storeys:[],roofs:r.roofs}).roofs;model.roofs=[...model.roofs.filter(f=>!gone.includes(f.id)),...made];
+   for(const s of model.storeys)for(const w of s.walls)if(w.under.some(i=>gone.includes(i)))w.under=[...w.under.filter(i=>!gone.includes(i)),...made.filter(f=>{const l=wallLine(w);return [.05,.25,.5,.75,.95].some(t=>inLoop(f.loops[0],l.at(t*l.len)))}).map(f=>f.id)];
+   model.roof_lines=lines;draft=null;if(!r.open.length)tool='select'});
+  if(r.open.length)alertLoose(r.open)}
+ catch(e){busyRoof=false;draw();say(e.message,true)}};
+let loose=[];const alertLoose=l=>{loose=l;draw()};
+addEventListener('paste',e=>{const f=[...e.clipboardData.items].find(i=>i.type.startsWith('image/'))?.getAsFile();if(f){e.preventDefault();takePicture(f)}else if(!/INPUT|SELECT/.test(e.target.tagName))say('There is no picture on the clipboard. Copy the picture itself, or take a screenshot',true)});
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f)takePicture(f)});
 const brushSize=()=>layer==='walls'&&!onRoofs()?Math.min(brush,.15):brush;
 
-const TOOLS={walls:[['select','Select'],['sketch','Sketch walls'],['rub','Rub out'],['wall','Straight wall'],['arc','Curved wall'],['door','Door'],['window','Window'],['column','Column']],floors:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner'],['hole','Cut hole']],ceilings:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner'],['hole','Cut hole']],roofs:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner']]};
-const HINTS={sketch:'Draw walls freehand, straight or curved. Each one moves onto the wall in the scan and takes its thickness. Hold Shift to keep it exactly where you draw it.',paint:'Paint over the area. Start on a coloured area to extend it, or elsewhere for a new one. [ and ] change the brush.',rub:'Rub over what should go. A pen’s eraser does this in every tool. [ and ] change the brush.',select:'Click something to change it. Drag its blue points or the thing itself. Drag the white point of a wall to bend it. Delete removes it. Drag the background to move the plan, scroll to zoom.',arc:'Click the start of the wall, then its end, then a point it curves through. Esc stops.',wall:'Click the start and the end of the wall, on its centre line. Hold Shift to turn off snapping. Esc stops.',door:'Drag along a wall from one side of the door to the other, or click its middle.',window:'Drag along a wall from one side of the window to the other, or click its middle.',column:'Click the middle of the column.',poly:'Click each corner. Click the first one again, or press Enter, to finish.',hole:'Click each corner of the hole, inside a floor or ceiling. Press Enter to finish.'};
+const TOOLS={walls:[['select','Select'],['sketch','Sketch walls'],['rub','Rub out'],['wall','Straight wall'],['arc','Curved wall'],['door','Door'],['window','Window'],['column','Column']],floors:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner'],['hole','Cut hole']],ceilings:[['select','Select'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner'],['hole','Cut hole']],roofs:[['select','Select'],['lines','Roof lines'],['paint','Paint'],['rub','Rub out'],['poly','Corner by corner']]};
+const HINTS={lines:'Trace every edge of the roof: gutters, ridges, hips and valleys. Click from corner to corner, and Esc to start elsewhere. Ctrl+Z takes back a line. Then click Build roof.',sketch:'Draw walls freehand, straight or curved. Each one moves onto the wall in the scan and takes its thickness. Hold Shift to keep it exactly where you draw it.',paint:'Paint over the area. Start on a coloured area to extend it, or elsewhere for a new one. [ and ] change the brush.',rub:'Rub over what should go. A pen’s eraser does this in every tool. [ and ] change the brush.',select:'Click something to change it. Drag its blue points or the thing itself. Drag the white point of a wall to bend it. Delete removes it. Drag the background to move the plan, scroll to zoom.',arc:'Click the start of the wall, then its end, then a point it curves through. Esc stops.',wall:'Click the start and the end of the wall, on its centre line. Hold Shift to turn off snapping. Esc stops.',door:'Drag along a wall from one side of the door to the other, or click its middle.',window:'Drag along a wall from one side of the window to the other, or click its middle.',column:'Click the middle of the column.',poly:'Click each corner. Click the first one again, or press Enter, to finish.',hole:'Click each corner of the hole, inside a floor or ceiling. Press Enter to finish.'};
 const buttons=(id,items,on,go)=>{$(id).innerHTML=items.map(([v,t])=>`<button data-v="${v}" aria-pressed="${String(v)===String(on)}">${esc(t)}</button>`).join('');for(const b of $(id).children)b.onclick=()=>{go(b.dataset.v);draw()}};
-const drawBars=()=>{buttons('tabs',[...model.storeys.map((s,i)=>[i,(s.annex?'Room at ':'Level ')+s.elevation.toFixed(2)]),[model.storeys.length,'Roofs']],tab,v=>{tab=+v;pick=draft=null;tool='select';fit()});
+const drawBars=()=>{buttons('tabs',[...model.storeys.map((s,i)=>[i,(s.annex?'Room at ':'Level ')+s.elevation.toFixed(2)]),[model.storeys.length,'Roofs']],tab,v=>{tab=+v;pairs=pick=draft=null;tool='select';fit()});
  $('layers').style.display=onRoofs()?'none':'';buttons('layers',[['walls','Walls'],['floors','Floors'],['ceilings','Ceilings']],layer,v=>{layer=v;pick=draft=null;tool='select'});
- buttons('tools',TOOLS[onRoofs()?'roofs':layer],tool,v=>{tool=v;draft=cursor=null;if(v!=='paint'&&v!=='rub')pick=null});$('undo').disabled=!undo.length;$('redo').disabled=!redo.length;$('hint').textContent=HINTS[tool]};
+ buttons('tools',TOOLS[onRoofs()?'roofs':layer],tool,v=>{tool=v;draft=cursor=null;if(v!=='paint'&&v!=='rub')pick=null});$('undo').disabled=!undo.length;$('redo').disabled=!redo.length;$('hint').textContent=pairs?PAIRS[pairs.length]:HINTS[tool]};
 
 /* ---------- side panel ---------- */
 const field=(name,label,value,unitName='mm')=>`<label>${label}${unitName?` (${unitName})`:''}<input id="f-${name}" type="number" step="any" value="${value}"></label>`;
@@ -156,7 +194,7 @@ const drawSide=()=>{const f=found(),el=$('side');let h='';const wire={};
  const num=(name,label,get,set,u='mm',k=MM,min=-Infinity)=>{h+=field(name,label,u==='mm'?mm(get):Math.round(get*100)/100,u);wire[name]=v=>{if(Number.isFinite(v)&&v/k>=min)change(()=>{set(v/k);touched(f)})}};
  const painting=tool==='paint'||(tool==='rub'&&(onRoofs()||layer!=='walls'));
  if(painting){h=`<h2>${tool==='paint'?'Paint':'Rub out'}</h2><label>Brush width (mm)<input id="f-brush" type="number" min="100" max="6000" step="100" value="${Math.round(brush*2000)}"></label><p>Edges that come close to a wall face or an old edge are drawn onto it.</p>`;wire.brush=v=>{if(v>=50)brush=clamp(v/2000,.05,3);draw()}}
- else if(!f){const s=storey();h=onRoofs()?`<h2>Roofs</h2><p>${model.roofs.length} roof planes. The number on each is its slope.</p>`:
+ else if(!f){const s=storey();h=onRoofs()?`<h2>Roofs</h2><p>${model.roofs.length} roof planes. The number on each is its slope.</p>${aerialPanel()}`:
   `<h2>Level at ${s.elevation.toFixed(3)} m</h2><dl><dt>Walls</dt><dd>${s.walls.length}</dd><dt>Doors</dt><dd>${count(s,'door')}</dd><dt>Windows</dt><dd>${count(s,'window')}</dd><dt>Columns</dt><dd>${s.columns.length}</dd><dt>Floors</dt><dd>${s.floors.length}</dd><dt>Ceilings</dt><dd>${s.ceilings.length}</dd></dl>`;
   if(!onRoofs()&&layer==='walls'){const n=s.walls.filter(w=>w.confidence<.5).length;h+=`<p>Green walls are the most certain, then orange, then red. Dashed ones have an assumed thickness.</p>${n?`<button id="reds">Delete the ${n} red walls here</button>`:''}`}
   h+='<button id="reset">Go back to what Detect found</button>'}
@@ -180,7 +218,16 @@ const drawSide=()=>{const f=found(),el=$('side');let h='';const wire={};
  if($('white')){$('white').value=bending?'1':'';$('white').onchange=e=>{bending=!!e.target.value;draw()}}
  if($('soffit')){$('soffit').value=f.e.soffit?'1':'';$('soffit').onchange=e=>change(()=>{f.e.soffit=!!e.target.value})}
  if($('del'))$('del').onclick=remove;if($('reds'))$('reds').onclick=()=>change(()=>{storey().walls=storey().walls.filter(w=>w.confidence>=.5)});
+ wireAerial();
  if($('reset'))$('reset').onclick=async()=>{const r=await send('/original');change(()=>{model=load(r)});pick=null;draw()}};
+const aerialPanel=()=>`<h2>Aerial picture</h2>`+(!aerial?`<p>Paste a picture of the roof from above with Ctrl+V, drop it here, or choose a file. Then trace its edges, and the slopes are built from them with the heights in the scan.</p><button id="choose">Choose a picture</button>`:
+ pairs?`<p>Step ${pairs.length+1} of 4. ${PAIRS[pairs.length]}</p><button id="stop">Stop</button>`:
+ `${aerial.lined_up?'':'<p class="warn">The picture is not lined up with the scan yet.</p>'}<button id="line">Line up again</button><label>Picture strength<input id="strength" type="range" min="0" max="1" step=".05" value="${opacity}"></label><button id="unpicture">Remove the picture</button>`)
+ +`<h2 style="margin-top:18px">Roof lines</h2>`+(model.roof_lines.length?`<p>${model.roof_lines.length} lines drawn.</p>${loose.length?`<p class="warn">${loose.length} line ends lead nowhere, so they were left out. Join them to another line and build again.</p>`:''}<button id="build" ${busyRoof?'disabled':''}>Build roof</button><button id="unlines">Remove all lines</button>`:`<p>Choose Roof lines above, and trace the gutters, ridges, hips and valleys.</p>`);
+const wireAerial=()=>{const on=(i,f)=>{if($(i))$(i).onclick=f};
+ on('choose',()=>{const f=document.createElement('input');f.type='file';f.accept='image/*';f.onchange=()=>f.files[0]&&takePicture(f.files[0]);f.click()});
+ on('stop',()=>{pairs=null;draw()});on('line',()=>{pairs=[];draft=null;draw()});on('unpicture',()=>{aerial=null;draw();keepAerial()});on('build',buildRoof);on('unlines',()=>change(()=>{model.roof_lines=[];draft=null;loose=[]}));
+ if($('strength'))$('strength').oninput=e=>{opacity=+e.target.value;drawPlan()}};
 const count=(s,k)=>s.walls.reduce((n,w)=>n+w.openings.filter(o=>o.kind===k).length,0);
 const touched=f=>{if(f.kind==='wall'||f.kind==='opening')f.e.confidence=1;if(f.kind==='opening')f.wall.confidence=1;if(f.kind==='column')f.e.confidence=1;if(f.wall)keepIn(f.wall);if(f.kind==='wall')keepIn(f.e)};
 const keepIn=w=>{const l=wallLen(w);w.openings=w.openings.filter(o=>o.position+o.width/2>.05&&o.position-o.width/2<l-.05);for(const o of w.openings){o.width=Math.min(o.width,l);o.position=clamp(o.position,o.width/2,l-o.width/2)}};
@@ -233,6 +280,7 @@ svg.onpointerdown=e=>{if(e.pointerType==='pen')penUsed=Date.now();
  if(e.pointerType==='touch'){fingers.set(e.pointerId,[e.clientX,e.clientY]);
   if(fingers.size===2){if(stroke&&rubbed)model=JSON.parse(rubbed);else if(drag&&drag.before)model=JSON.parse(drag.before);stroke=drag=null;const [a,b]=[...fingers.values()];pinch={d:dist(a,b),m:[(a[0]+b[0])/2,(a[1]+b[1])/2],v:{...view}};drawPlan();return}
   if(fingers.size>2)return;if(Date.now()-penUsed<10000){drag={pan:[e.clientX-view.x,e.clientY-view.y]};svg.setPointerCapture(e.pointerId);return}}
+ if(pairs&&e.button===0){pairUp(toWorld(e));return}
  const erasing=e.button===5||(e.buttons&32);
  if(e.button!==1&&(erasing||(e.button===0&&['sketch','paint','rub'].includes(tool)))){const p=toWorld(e);stroke=[p];stroke.erase=!!erasing||tool==='rub';stroke.exact=e.shiftKey;stroke.on=pick;rubbed=JSON.stringify(model);
   if(!stroke.erase&&stroke.on){const f=found();if(!f||!f.e.loops||!inLoop(f.e.loops[0],p))stroke.on=null}
@@ -243,6 +291,7 @@ svg.onpointerdown=e=>{if(e.pointerType==='pen')penUsed=Date.now();
  if(tool==='arc'){if(draft?.length===2){const [a,b]=draft,g=pull(a,b,raw,.02),s=storey();draft=null;change(()=>{s.walls.push({id:next++,start:a,middle:g?topOf(a,b,g):null,end:b,thickness:lastThickness,thickness_measured:true,coverage:1,confidence:1,base:s.elevation,height:s.height,under:[],openings:[]});pick=next-1})}
   else{const p=snap(raw,null,null,e.shiftKey);if(!draft)draft=[p];else if(dist(draft[0],p)>.1)draft=[draft[0],p]}return draw()}
  if(tool==='poly'||tool==='hole'){if(draft&&draft.length>2&&dist(toScreen(draft[0]),toScreen(raw))<12)return finish();const p=snap(raw,draft&&draft[draft.length-1],null,e.shiftKey);draft=[...(draft||[]),p];return draw()}
+ if(tool==='lines'){const from=draft&&draft[0],p=snapLine(raw,from,e.shiftKey);if(!draft)draft=[p];else if(dist(from,p)>.1){const met=model.roof_lines.flat().some(q=>dist(q,p)<.01);draft=met?null:[p];loose=[];change(()=>model.roof_lines.push([from,p]))}cursor=null;return draw()}
  if(tool==='door'||tool==='window'){const h=wallAt(raw);if(h){const before=JSON.stringify(model),d=tool==='door',o={id:next++,kind:tool,position:h.t,width:d?.82:1.2,sill:d?0:.9,height:d?2.04:1.2,confidence:1};h.w.openings.push(o);h.w.confidence=1;keepIn(h.w);pick=o.id;tool='select';drag={before,spread:h.t};svg.setPointerCapture(e.pointerId);draw()}return}
  if(tool==='column'){change(()=>{const c={id:next++,centre:raw,width:.3,depth:.3,angle:axis,round:false,height:storey().height,confidence:1};storey().columns.push(c);pick=c.id;tool='select'});return}
  const name=e.target.dataset?.h,id=+e.target.dataset?.id;const before=JSON.stringify(model);
@@ -257,7 +306,7 @@ svg.onpointermove=e=>{if(e.pointerType==='touch'&&fingers.has(e.pointerId)){fing
  const raw=toWorld(e);
  if(stroke){const all=(e.getCoalescedEvents?.()||[]).map(toWorld);for(const p of all.length?all:[raw]){const last=stroke[stroke.length-1];if(dist(last,p)*view.s<2)continue;stroke.push(p);if(stroke.erase&&layer==='walls'&&!onRoofs())rubWalls(last,p)}cursor=raw;return drawPlan()}
  if(!drag&&(tool==='paint'||tool==='rub')){cursor=raw;return drawPlan()}
- if(!drag){if(draft){cursor=tool==='arc'&&draft.length===2?raw:snap(raw,draft[draft.length-1],null,e.shiftKey);drawPlan()}return}
+ if(!drag){if(draft){cursor=tool==='lines'?snapLine(raw,draft[0],e.shiftKey):tool==='arc'&&draft.length===2?raw:snap(raw,draft[draft.length-1],null,e.shiftKey);drawPlan()}return}
  if(drag.pan){view.x=e.clientX-drag.pan[0];view.y=e.clientY-drag.pan[1];return drawPlan()}
  const f=found();if(!f)return;
  if(drag.spread!==undefined){const t=clamp(wallLine(f.wall).local(raw)[0],0,wallLen(f.wall));if(Math.abs(t-drag.spread)>.2){f.e.position=(t+drag.spread)/2;f.e.width=Math.abs(t-drag.spread)}return drawPlan()}
@@ -282,13 +331,13 @@ svg.oncontextmenu=e=>e.preventDefault();
 svg.addEventListener('wheel',e=>{e.preventDefault();const b=svg.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top,k=Math.exp(-e.deltaY*.0015),s=clamp(view.s*k,2,2000),r=s/view.s;view.x=x-(x-view.x)*r;view.y=y-(y-view.y)*r;view.s=s;drawPlan()},{passive:false});
 addEventListener('keydown',e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;const k=e.key.toLowerCase();
  if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();e.shiftKey?step(redo,undo):step(undo,redo)}else if((e.ctrlKey||e.metaKey)&&k==='y'){e.preventDefault();step(redo,undo)}
- else if(k==='delete'||k==='backspace'){e.preventDefault();remove()}else if(k==='enter'&&draft&&tool!=='wall'&&tool!=='arc'){e.preventDefault();finish()}
+ else if(k==='delete'||k==='backspace'){e.preventDefault();remove()}else if(k==='enter'&&draft&&tool!=='wall'&&tool!=='arc'&&tool!=='lines'){e.preventDefault();finish()}
  else if(e.key==='['||e.key===']'){brush=clamp(brush*(e.key==='['?.8:1.25),.05,3);draw()}
- else if(k==='escape'){if(draft)draft=null;else{tool='select';pick=null}draw()}});
+ else if(k==='escape'){if(pairs)pairs=null;else if(draft)draft=null;else{tool='select';pick=null}draw()}});
 $('undo').onclick=()=>step(undo,redo);$('redo').onclick=()=>step(redo,undo);$('fit').onclick=()=>{fit();draw()};
 const sizes=new ResizeObserver(()=>model&&drawPlan());sizes.observe(svg);
 
-send('/data').then(d=>{plans=d.plans;model=load(d.result);lastThickness=d.thickness||.1;saved=JSON.stringify(model);
+send('/data').then(d=>{plans=d.plans;aerial=d.aerial;showAerial().then(drawPlan);model=load(d.result);lastThickness=d.thickness||.1;saved=JSON.stringify(model);
  let x=0,y=0;for(const s of model.storeys)for(const w of s.walls){const a=4*Math.atan2(...wallDir(w).toReversed()),l=wallLen(w);x+=l*Math.cos(a);y+=l*Math.sin(a)}axis=Math.atan2(y,x)/4;
  fit();draw();say(d.edited?'Your earlier corrections are loaded':'Nothing changed yet')}).catch(e=>say('Could not load: '+e.message,true));
 }</script></body></html>

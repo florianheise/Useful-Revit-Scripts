@@ -36,9 +36,23 @@ Each new element's Comments parameter records the measured thickness and, for wa
 - **Rub out** removes the walls, openings and columns you stroke across, or takes away part of a floor, ceiling or roof.
 - **Select** moves things, changes sizes and heights, or deletes them.
 - **Curves:** a curved stroke with Sketch walls gives a curved wall, and there is a tool to place one by its two ends and a point on it. Select a wall, or a side of an area, to bend it, set its radius or make it straight again.
+- **Aerial picture:** see [Use an aerial picture for the roof](#use-an-aerial-picture-for-the-roof).
 - There are also tools for straight walls, doors, windows, columns, holes, and areas drawn corner by corner.
 
 The page runs on your own computer and sends nothing out. Doors, windows and columns sit on the walls and levels that Detect found. A level cannot be added on the page: draw it in Revit and run Detect with your own levels.
+
+## Use an aerial picture for the roof
+
+Where the scan shows little of the roof, trace it over a picture from above.
+
+1. Click **Mark up**, then **Roofs**, and paste the picture with Ctrl+V. You can also drop a file on the page or choose one.
+2. Line it up: click a roof corner in the picture and the same corner on the scan, then do the same with a second corner far from the first.
+3. Click **Roof lines** and trace every edge: gutters, ridges, hips and valleys. Lines join at their ends and on each other. Hold Shift to switch that off.
+4. Click **Build roof**. The new slopes replace the ones that were there. **Undo** brings back the old roof and the lines.
+
+The picture only tells where the edges are. Where the scan shows part of a slope, its pitch and height come from there. The other slopes get the same pitch and eaves height, and meet along the lines you drew. Corners can move by up to 500 mm to where the slopes really meet. Without any scanned slope, the pitch and height of the old roof are used.
+
+Use a picture taken from straight above. Tall roofs lean outwards in ordinary aerial photos, so gutters fit better than ridges for lining up. The picture stays in the job folder on your computer and is not part of saved examples. Check that you may use it: Google's terms, for example, forbid making 3D models from its imagery.
 
 ## Save examples
 
@@ -109,6 +123,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating, curves included, were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. It is corrected, but the corrected version has not been run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
-- **Not confirmed in Revit:** curved walls and edges, exterior soffits, Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
+- **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The rebuilt roof had the same ridge height as before, within 20 mm. No real aerial photo has been tried.
+- **Not confirmed in Revit:** roofs built from traced lines, curved walls and edges, exterior soffits, Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.
