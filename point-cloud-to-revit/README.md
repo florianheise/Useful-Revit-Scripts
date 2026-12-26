@@ -29,8 +29,9 @@ It gives a first draft to check, not a finished model.
 - Walls run from floor to the ceiling that was scanned, so a suspended ceiling gives walls that stop at it.
 - A wall scanned from one side has no measurable thickness. You enter one, and the wall is placed behind the scanned face. The preview shows these dashed.
 - Door and window openings are bridged, not modelled.
-- Glazed partitions, curved walls, columns, roofs, stairs and services are not modelled.
+- Curved walls, columns, roofs, stairs and services are not modelled.
 - Floors are flat, one per level. Voids of 1.5 m² or more are kept. Large furniture can look like a void.
+- Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
 
 ## How it works
@@ -49,7 +50,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 ## What has been tested
 
 - **Detection:** made-up two-storey buildings with noise, furniture, doors, windows and a stair void. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density.
-- **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found the main solid walls and missed the glazed ones.
+- **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **Not tested:** anything inside Revit itself, including the buttons and dialogs, reading speed, and how Revit joins the new walls.
 
