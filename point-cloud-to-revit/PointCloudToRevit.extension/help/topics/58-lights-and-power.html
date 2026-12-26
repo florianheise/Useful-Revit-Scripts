@@ -1,0 +1,26 @@
+<!--
+title: Lights and power
+group: Tools
+buttons: Fittings.panel/Lights and power.pushbutton
+-->
+<p>Finds lights, switches and power outlets in the scan and places them on the walls and ceilings of the model.</p>
+<p class="untested">New: this button has not been run in Revit yet. Try it in a copy of your model first.</p>
+<ol class="steps">
+<li>Run <a href="#detect">Detect</a> and <a href="#create">Create</a> first. The search follows the walls and ceilings that Detect found, and the items are placed on the ones in the model.</li>
+<li>To search one room, open a 3D view and set its section box around it. Without a section box it searches the whole building, which can take long.</li>
+<li>Click <b>Lights and power</b>. A page with a plan and a picture of each item opens in your browser.</li>
+<li>In Revit, tick the ones to place. Doubtful ones start unticked.</li>
+<li>In the next list, tick any switch that is really an outlet, or the other way round. Close the list if all are right.</li>
+<li>For each kind, choose one of your own face-based types, or let the add-on make simple families at the scanned size.</li>
+</ol>
+<p>One undo removes them all. If you run it again, it leaves out what is already there.</p>
+<h2>What to look out for</h2>
+<ul>
+<li>A switch plate stands only 5 to 10 mm off the wall, so the scan needs a point at least every 10 mm. The page says where it is too coarse.</li>
+<li>Check for missing outlets. In tests on a real scan, most of the labelled ones were not found. Plates behind furniture, on curved walls or touching a door frame are missed.</li>
+<li>Single and double outlets are not told apart. Data and TV plates come out as outlets.</li>
+<li>Smoke alarms, vents and hatches can look like lights.</li>
+<li>Wall lights, track lights and lights on sloping ceilings are not found. Hanging lights are always marked as doubtful.</li>
+<li>The simple families are plain solids, without symbols for electrical plans or a light source.</li>
+</ul>
+<p>If Revit's template <b>Metric Generic Model face based.rft</b> is not found, you are asked for it.</p>
