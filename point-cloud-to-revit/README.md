@@ -2,7 +2,7 @@
 
 A pyRevit extension that turns a linked ReCap point cloud into native Revit floors, straight walls, doors, windows, columns, ceilings and roofs. It is a prototype for Revit 2027 and building scans.
 
-**Detect and Create have run in Revit, but no version has made roofs there yet.** See [What has been tested](#what-has-been-tested).
+**Detect, Mark up and Create have run in Revit, but the roofs have only come out as plain solids so far.** See [What has been tested](#what-has-been-tested).
 
 ## Install
 
@@ -100,8 +100,8 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Detection:** made-up two-storey buildings with noise, furniture, doors, windows, a stair void, a garden, a sunken garage, rooms with different floor and ceiling heights, and gable, hipped, flat and raked roofs. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density. In a building with four windows, three doors, two columns, a cupboard and a picture, it found exactly the openings and columns that are there, within 30 mm. Ceilings came out within 10 mm in height, including a bulkhead and a stair void.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
-- **In Revit 2027:** Detect and Create have run on a real two-storey house. Detect found seven roof planes, but Create made no roofs, for a reason that was not recorded. This version catches such errors, tries other ways and saves the reason. It has not been run in Revit yet. Outside Revit, on a thinned copy of that scan, it found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. Some were missed and some are false.
-- **Mark-up page:** driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
-- **Not confirmed in Revit:** the made wall types, Mark up, Save example, roofs, roof levels, ceilings, and how Revit joins the new walls.
+- **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. It is corrected, but the corrected version has not been run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. Some were missed and some are false.
+- **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
+- **Not confirmed in Revit:** Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.

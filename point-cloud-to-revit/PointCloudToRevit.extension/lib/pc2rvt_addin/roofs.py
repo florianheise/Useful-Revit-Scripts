@@ -102,7 +102,8 @@ def _footprint(doc, points, level, roof_type):
     footprint = DB.CurveArray()
     for i, corner in enumerate(corners):
         footprint.Append(DB.Line.CreateBound(corner, corners[(i + 1) % len(corners)]))
-    sides = clr.Reference[DB.ModelCurveArray]()
+    # Documented as an output only, but Revit refuses it when it comes in empty.
+    sides = clr.Reference[DB.ModelCurveArray](DB.ModelCurveArray())
     element = doc.Create.NewFootPrintRoof(footprint, level, roof_type, sides)
     return element, corners, list(sides.Value)
 
@@ -193,7 +194,9 @@ def create_roof(doc, number, roof, roof_type, level, comment, report):
             continue
         if note:
             report.append(
-                "Roof {} {}, because Revit refused the usual one: {}".format(number, note, refused[0])
+                "Roof {} {}, because Revit refused the usual one: {}".format(
+                    number, note, " / ".join(refused)
+                )
             )
         return element, way is not _as_solid
     report.append("Roof {} could not be created. {}".format(number, " / ".join(refused)))
