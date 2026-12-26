@@ -261,3 +261,91 @@ def standard_door(width, height, leaves=1):
     if abs(near - leaf) > 0.015 or abs(tall - height) > 0.020:
         return None
     return near * leaves, tall
+
+
+def turned_window(window):
+    """The same measurements for someone on the other side of the wall, see window.py of the engine.
+
+    For when the side that was taken for the inside of the building is the outside.
+    """
+    width, wall = window["width"], window["wall_thickness"]
+    panes = []
+    for pane in window["panes"]:
+        panes.append(
+            dict(
+                pane,
+                low=[width - pane["high"][0], pane["low"][1]],
+                high=[width - pane["low"][0], pane["high"][1]],
+                front=wall - pane["back"],
+                back=wall - pane["front"],
+                glass=wall - pane["glass"],
+            )
+        )
+    return dict(
+        window,
+        panes=panes,
+        seen_from="outside" if window["seen_from"] == "inside" else "inside",
+        trim_inside=window["trim_outside"],
+        trim_outside=window["trim_inside"],
+    )
+
+
+def fit_panes(window, width, height, step=0.005, near=0.015):
+    """The panes for an opening of this size, with edges that nearly line up put in one line.
+
+    Edges are rounded to `step`, and stay at least one step inside the opening.
+    """
+    panes = [dict(pane, low=list(pane["low"]), high=list(pane["high"])) for pane in window["panes"]]
+    for k, size, measured in ((0, width, window["width"]), (1, height, window["height"])):
+        # The frame keeps its width, so both ends move by half of the difference.
+        shift = (size - measured) / 2
+        for end in ("low", "high"):
+            line = []
+            for pane in sorted(panes, key=lambda p: p[end][k]) + [None]:
+                if line and (pane is None or pane[end][k] - line[-1][end][k] > near):
+                    at = sum(p[end][k] for p in line) / len(line) + shift
+                    at = min(max(round(at / step) * step, step), size - step)
+                    for p in line:
+                        p[end][k] = at
+                    line = []
+                line.append(pane)
+    return panes
+
+
+def split_panes(panes, low, high):
+    """How the panes divide a rectangle, as nested parts from the outside in.
+
+    A part is ("pane", pane, low, high), or ("split", axis, a, b, first, second) with a bar from a
+    to b between its two parts. Panes that no straight bar divides give ValueError.
+    """
+    if len(panes) == 1:
+        return ("pane", panes[0], tuple(low), tuple(high))
+    # The widest bar comes first, and an upright one before a level one.
+    bars = []
+    for axis in (0, 1):
+        ordered = sorted(panes, key=lambda p: p["low"][axis])
+        for n in range(1, len(ordered)):
+            a, b = max(p["high"][axis] for p in ordered[:n]), min(p["low"][axis] for p in ordered[n:])
+            if b - a > 0.001:
+                bars.append((-(b - a) if axis else -(b - a) - 0.01, axis, a, b, ordered[:n], ordered[n:]))
+    if not bars:
+        raise ValueError("no straight bar divides the panes")
+    _, axis, a, b, first, second = min(bars, key=lambda bar: bar[:4])
+    if abs(_front(first) - _front(second)) > 0.008:
+        # Sashes one behind the other: each has its own bar there, as wide as the gap.
+        inner, outer = b, a
+    else:
+        inner, outer = a, b
+    end, start = list(high), list(low)
+    end[axis], start[axis] = inner, outer
+    return ("split", axis, a, b, split_panes(first, low, end), split_panes(second, start, high))
+
+
+def _front(panes):
+    return sum(pane["front"] for pane in panes) / len(panes)
+
+
+def sill_above(bottom, levels):
+    """Height of a sill above the nearest level below it, or None if that is unlikely to be its floor."""
+    below = [bottom - level for level in levels if 0.02 < bottom - level < 3.0]
+    return min(below) if below else None

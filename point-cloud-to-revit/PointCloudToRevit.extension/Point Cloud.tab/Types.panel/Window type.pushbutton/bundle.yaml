@@ -1,0 +1,2 @@
+title: "Window\ntype"
+tooltip: Makes a window family from one window in the point cloud. Set the section box of a 3D view around the window first. It measures the opening, frame, bars, panes and architraves, and loads the family into the model.
