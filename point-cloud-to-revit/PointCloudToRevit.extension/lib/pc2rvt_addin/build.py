@@ -1,4 +1,4 @@
-"""Creates Revit levels, floors, walls and roofs from a detection result."""
+"""Creates Revit levels, floors, walls, openings, columns and roofs from a detection result."""
 from __future__ import division
 
 import math
@@ -7,8 +7,8 @@ import clr
 from Autodesk.Revit import DB
 from System.Collections.Generic import List
 
-from pc2rvt_addin import FEET
-from pc2rvt_addin.plan import clean_loop, nearest, slope_edge
+from pc2rvt_addin import FEET, inserts
+from pc2rvt_addin.plan import clean_loop, nearest, round_size, slope_edge
 
 LEVEL_MATCH = 0.05 / FEET  # a level this close to the scanned floor is used as it is
 TYPE_MISMATCH = 0.010 / FEET
@@ -131,15 +131,92 @@ def _build_roofs(doc, roofs, roof_type, levels, report):
     return created
 
 
-def build(doc, result, wall_types, floor_type, roof_type, minimum_confidence, new_levels):
+def _build_openings(doc, made, chosen, report):
+    """Doors, windows or plain openings in the walls just created. Returns their numbers."""
+    counts, unsized = {"door": 0, "window": 0}, set()
+    for number, index, element, level, wall in made:
+        for opening in wall["openings"]:
+            kind = opening["kind"]
+            if chosen.get(kind) is None:
+                continue
+            opening = dict(
+                opening, width=round_size(opening["width"]), height=round_size(opening["height"])
+            )
+            step = DB.SubTransaction(doc)
+            step.Start()
+            try:
+                added, sized = inserts.add_opening(
+                    doc, element, level, (wall["start"], wall["end"]), wall["base"], opening, chosen[kind]
+                )
+                _comment(
+                    added,
+                    "Point cloud: {:.0f} x {:.0f} mm, confidence {:.2f}".format(
+                        opening["width"] * 1000, opening["height"] * 1000, opening["confidence"]
+                    ),
+                )
+                step.Commit()
+                counts[kind] += 1
+                if not sized:
+                    unsized.add(kind)
+            except Exception as error:
+                step.RollBack()
+                report.append(
+                    "Level {} wall {}: a {} could not be created. {}".format(number, index, kind, error)
+                )
+    for kind in sorted(unsized):
+        report.append(
+            "The chosen {} family has no width and height that can be set, so its own size was used. "
+            "The scanned size is in Comments.".format(kind)
+        )
+    return counts
+
+
+def _build_columns(doc, storey, number, level, symbol, minimum_confidence, report):
+    count = 0
+    for column in storey["columns"]:
+        if column["confidence"] < minimum_confidence:
+            continue
+        column = dict(column, width=round_size(column["width"]), depth=round_size(column["depth"]))
+        size = "{:.0f} x {:.0f} mm".format(column["width"] * 1000, column["depth"] * 1000)
+        step = DB.SubTransaction(doc)
+        step.Start()
+        try:
+            element, sized = inserts.add_column(doc, column, level, storey["elevation"], symbol)
+            _comment(element, "Point cloud: {}, confidence {:.2f}".format(size, column["confidence"]))
+            step.Commit()
+        except Exception as error:
+            step.RollBack()
+            report.append("Level {}: a column could not be created. {}".format(number, error))
+            continue
+        count += 1
+        if not sized:
+            report.append(
+                "Level {}: a column is {} in the scan, but the chosen family could not be set "
+                "to that size.".format(number, size)
+            )
+    return count
+
+
+def build(
+    doc,
+    result,
+    wall_types,
+    floor_type,
+    roof_type,
+    minimum_confidence,
+    new_levels,
+    openings=None,
+    column_type=None,
+):
     """Create everything in one transaction. Returns a list of report lines.
 
-    roof_type is None to leave the roofs out.
+    roof_type and column_type are None to leave those out. openings gives a family type,
+    or inserts.PLAIN, for "door" and "window". One that is missing or None is left out.
     """
     report = []
     shortest = doc.Application.ShortCurveTolerance
-    counts = {"walls": 0, "floors": 0, "roofs": 0, "skipped": 0}
-    attach = []
+    counts = {"walls": 0, "floors": 0, "roofs": 0, "columns": 0, "skipped": 0}
+    attach, made = [], []
     levels = list(DB.FilteredElementCollector(doc).OfClass(DB.Level))
     transaction = DB.Transaction(doc, "Create from point cloud")
     transaction.Start()
@@ -213,6 +290,7 @@ def build(doc, result, wall_types, floor_type, roof_type, minimum_confidence, ne
                     ),
                 )
                 counts["walls"] += 1
+                made.append((number, index, created, level, wall))
                 if wall["under_roof"]:
                     attach.append((number, index, created, wall["under_roof"]))
                 if abs(wall_type.Width - width) > TYPE_MISMATCH:
@@ -226,6 +304,12 @@ def build(doc, result, wall_types, floor_type, roof_type, minimum_confidence, ne
                             wall_type.Width * FEET * 1000,
                         )
                     )
+            if column_type is not None:
+                counts["columns"] += _build_columns(
+                    doc, storey, number, level, column_type, minimum_confidence, report
+                )
+        doc.Regenerate()
+        cut = _build_openings(doc, made, openings or {}, report)
         if roof_type is not None and result["roofs"]:
             if not levels:
                 levels.append(DB.Level.Create(doc, 0.0))
@@ -250,7 +334,9 @@ def build(doc, result, wall_types, floor_type, roof_type, minimum_confidence, ne
         return ["Revit did not accept the changes, so nothing was created."]
     report.insert(
         0,
-        "Created {walls} walls, {floors} floors and {roofs} roofs. Skipped {skipped} walls below the chosen "
-        "confidence.".format(**counts),
+        "Created {walls} walls, {doors} doors, {windows} windows, {columns} columns, {floors} floors and "
+        "{roofs} roofs. Skipped {skipped} walls below the chosen confidence.".format(
+            doors=cut["door"], windows=cut["window"], **counts
+        ),
     )
     return report

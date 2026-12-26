@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Find floors, walls and roofs in a point cloud and show a preview."""
+"""Find floors, walls, doors, windows, columns and roofs in a point cloud and show a preview."""
 import os
 
 from pyrevit import DB, forms, revit, script
@@ -102,7 +102,7 @@ try:
             "settings": {"default_wall_thickness": thickness},
         },
     )
-    output.print_md("Read **{:,}** points. Finding floors, walls and roofs.".format(count))
+    output.print_md("Read **{:,}** points. Finding floors, walls, openings and roofs.".format(count))
     print(jobs.run_engine(folder))
 except (ValueError, RuntimeError) as error:
     forms.alert(str(error), exitscript=True)

@@ -40,6 +40,19 @@ def in_wall(points, grow=-1e-6):
     return inside
 
 
+def in_opening(points):
+    """Points on the wall faces where there is a door or window."""
+    found = np.zeros(len(points), bool)
+    z = points[:, 2] % (HEIGHT + SLAB)
+    for x0, y0, x1, y1, thickness, openings in WALLS:
+        a, b = np.array([x0, y0], float), np.array([x1, y1], float)
+        d = (b - a) / np.hypot(*(b - a))
+        t, n = (points[:, :2] - a) @ d, (points[:, :2] - a) @ np.array([-d[1], d[0]])
+        for start, end, sill, head in openings:
+            found |= (np.abs(n) < thickness / 2 + 0.01) & (t > start) & (t < end) & (z > sill + 0.02) & (z < head)
+    return found
+
+
 def building(storeys=2, density=4000, noise=0.004, outside=False, furniture=True, seed=1):
     """Points in metres. Interior surfaces, plus the outside faces if asked."""
     rng = np.random.default_rng(seed)
@@ -233,3 +246,55 @@ def stepped_house(rng, density=2500, noise=0.004):
         parts.append(face[~door & ~glass])
     points = np.vstack(parts)
     return points + rng.normal(0, noise, points.shape)
+
+
+COLUMNS = [(8.0, 2.3, 0.30, 0.30, False), (10.0, 6.0, 0.40, 0.40, True)]  # x, y, width, depth, round
+
+
+def furnished_house(storeys=1, density=4000, noise=0.004, seed=1):
+    """The building with reveals in its openings, two columns, and things that look like openings.
+
+    A picture and a cupboard hide part of a wall face without an opening behind them.
+    """
+    rng = np.random.default_rng(seed)
+    points = building(storeys, density, 0, outside=True, seed=seed)
+    parts = []
+    for level in range(storeys):
+        part = []
+        for x0, y0, x1, y1, t, openings in WALLS:
+            a, b = np.array([x0, y0, 0.0]), np.array([x1, y1, 0.0])
+            d = (b - a) / np.linalg.norm(b - a)
+            n, up = np.array([-d[1], d[0], 0]) * t, np.array([0, 0, 1.0])
+            for start, end, sill, head in openings:
+                p = a + start * d - n / 2 + sill * up
+                wide, tall = (end - start) * d, (head - sill) * up
+                part += [rectangle(rng, p + s, n, tall, density) for s in (0 * d, wide)]
+                part += [rectangle(rng, p + s, wide, n, density) for s in ((tall,) if sill == 0 else (0 * d, tall))]
+        for x, y, w, h, is_round in COLUMNS:
+            if is_round:
+                angle = rng.random(int(np.pi * w * HEIGHT * density)) * 2 * np.pi
+                z = rng.random(len(angle)) * HEIGHT
+                part.append(np.stack([x + w / 2 * np.cos(angle), y + w / 2 * np.sin(angle), z], axis=1))
+            else:
+                part += _box(rng, (x - w / 2, y - h / 2, 0), (w, h, HEIGHT), density)
+        part = np.vstack(part)
+        # The cupboard and the picture stand 50 mm in front of the partition at x = 5.
+        front = 5 + INTERNAL / 2
+        things = np.vstack(
+            [rectangle(rng, (front + 0.05, y, z), (0, w, 0), (0, 0, h), density) for y, z, w, h in HIDING]
+        )
+        parts += [p + [0, 0, level * (HEIGHT + SLAB)] for p in (part, things)]
+    points = points[~in_opening(points)]
+    face = np.abs(points[:, 0] - front) < 0.02
+    z = points[:, 2] % (HEIGHT + SLAB)
+    for y, low, w, h in HIDING:
+        points = points[~(face & (points[:, 1] > y) & (points[:, 1] < y + w) & (z > low) & (z < low + h))]
+        face = np.abs(points[:, 0] - front) < 0.02
+        z = points[:, 2] % (HEIGHT + SLAB)
+    ground = level_area(rng, -3, -3, 15, 11, -0.1, density / 2)
+    house = (np.abs(ground[:, 0] - 6) < 6.15) & (np.abs(ground[:, 1] - 4) < 4.15)
+    points = np.vstack([points, ground[~house]] + parts)
+    return points + rng.normal(0, noise, points.shape)
+
+
+HIDING = [(2.4, 0.0, 0.9, 2.0), (3.5, 1.2, 0.7, 0.6)]  # y, height above floor, width, height

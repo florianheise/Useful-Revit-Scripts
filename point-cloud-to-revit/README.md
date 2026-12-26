@@ -1,6 +1,6 @@
 # Point cloud to Revit
 
-A pyRevit extension that turns a linked ReCap point cloud into native Revit floors, straight walls and roofs. It is a prototype for Revit 2027 and building scans.
+A pyRevit extension that turns a linked ReCap point cloud into native Revit floors, straight walls, doors, windows, columns and roofs. It is a prototype for Revit 2027 and building scans.
 
 **Detect has run in Revit. Create has not been confirmed yet.** See [What has been tested](#what-has-been-tested).
 
@@ -18,7 +18,7 @@ A **Point Cloud** tab appears.
 1. Link the ReCap file (`.rcp` or `.rcs`).
 2. Open a 3D view and set a section box around the area. Start with one or two storeys. Include the floor and the ceiling.
 3. Click **Detect**. Choose whether to find the floor levels in the scan or use levels you have drawn in the model. It does not change the model. A plan of what it found opens in your browser.
-4. Check the plan, then click **Create**. Choose which walls to keep, your wall, floor and roof types, and how to handle levels. One undo removes everything.
+4. Check the plan, then click **Create**. Choose which walls to keep, your wall, floor, door, window, column and roof types, and how to handle levels. For doors and windows you can also cut plain openings, which needs no family. One undo removes everything.
 
 **Jobs folder** opens the files of every Detect run. **Delete old jobs** clears them, after asking, and keeps the latest result of each model because Create uses it.
 
@@ -41,8 +41,11 @@ It gives a first draft to check, not a finished model.
 - A roof scanned from one side takes its thickness from the type you choose. The scanned face stays in place.
 - Walls under a pitched roof are attached to it. Any that Revit refuses are listed so you can attach them by hand.
 - A flat ceiling over a stairwell can be taken for a roof.
-- Door and window openings are bridged, not modelled.
-- Curved walls, curved roofs, columns, stairs and services are not modelled.
+- **Doors and windows:** an opening is a clean rectangle missing from a wall face, with its reveals or frame scanned inside the wall. Openings from the floor up count as doors, so a wide passage or a sliding door is a "door" too. Which way a door swings is not detected.
+- Openings hidden by curtains, blinds or furniture, and openings that reach the ceiling, can be missed. A closed garage door that is flush with the wall is taken for wall. Tall cupboards and shelves can show up as windows or doors.
+- Sizes are rounded to 10 mm. Create makes a type of that size in the family you choose. If the family has no width and height to set, it keeps its own size and the report says so.
+- **Columns:** free-standing ones from 80 mm to 1 m wide, round or rectangular, that reach what is overhead. Columns built into a wall are not separated from it. A column family must be loaded in the model.
+- Curved walls, curved roofs, stairs and services are not modelled.
 - Floors are flat. Voids of 1.5 m² or more are kept on upper storeys. The lowest storey is filled in, so an opening to a cellar is not cut.
 - Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
@@ -52,7 +55,7 @@ It gives a first draft to check, not a finished model.
 | Part | Runs in | Does |
 | --- | --- | --- |
 | `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements |
-| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls and roofs, draws the preview |
+| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns and roofs, draws the preview |
 
 Revit limits how many points it returns per request, and returns an arbitrary subset if more would match. The add-on asks for 500,000 at a time. Any tile that comes back full is halved and read again, so no points are silently lost.
 
@@ -62,10 +65,10 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 
 ## What has been tested
 
-- **Detection:** made-up two-storey buildings with noise, furniture, doors, windows, a stair void, a garden, a sunken garage, rooms with different floor and ceiling heights, and gable, hipped, flat and raked roofs. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density.
+- **Detection:** made-up two-storey buildings with noise, furniture, doors, windows, a stair void, a garden, a sunken garage, rooms with different floor and ceiling heights, and gable, hipped, flat and raked roofs. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density. In a building with four windows, three doors, two columns, a cupboard and a picture, it found exactly the openings and columns that are there, within 30 mm.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
-- **In Revit 2027:** earlier versions of Detect ran to the end on a real two-storey house. They missed many of its walls and its garage. This version was run on a thinned copy of that scan outside Revit and found the garage, the lower rooms and most of the walls. It has not been run in Revit yet.
-- **Not tested in Revit:** Create, roofs, lower rooms, the two Jobs buttons, and how Revit joins the new walls.
+- **In Revit 2027:** earlier versions of Detect ran to the end on a real two-storey house. They missed many of its walls and its garage. This version was run on a thinned copy of that scan outside Revit and found the garage, the lower rooms, most of the walls, the one free-standing column, and most of the doors and windows, checked by eye. Some were missed and some are false. It has not been run in Revit yet.
+- **Not tested in Revit:** Create, doors, windows, columns, roofs, lower rooms, the two Jobs buttons, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.

@@ -3,6 +3,8 @@
 import numpy as np
 from scipy import ndimage
 
+from . import __version__
+from .columns import find_columns
 from .geometry import thin
 from .annexes import find_annexes, fit_to_rooms, keep_enclosed, other_floors, room_at
 from .levels import (
@@ -15,6 +17,7 @@ from .levels import (
     storeys_at_levels,
     trace_floor,
 )
+from .openings import add_openings
 from .roofs import find_planes, find_roofs
 from .rooms import FLOOR_STEP, Rooms, closed_rooms
 from .settings import Settings
@@ -27,7 +30,7 @@ SMALL_STEP = 0.15  # walls simply reach down to a floor that is less than this l
 
 
 def detect(points, settings=None, log=lambda message: None, levels=None):
-    """Find storeys, floors, walls and roofs in an N x 3 array of points, in metres.
+    """Find storeys, floors, walls, openings, columns and roofs in an N x 3 array of points, in metres.
 
     levels: elevations to use for the storeys. By default they are found.
     """
@@ -115,11 +118,34 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             # Fences and garden walls do not border a closed room.
             if tells_indoors(storey, rooms, inside) and max(rooms.beside(wall, inside)) < 0.3:
                 wall.confidence = round(0.6 * wall.confidence, 2)
+    columns_of = [[] for _ in storeys]
+    axis = main_axis([wall for walls in walls_of for wall in walls])
+    for main, rooms in zip(mains, maps):
+        for column in find_columns(points, main, rooms, axis):
+            # It stands on the floor of the lower room, if it is in one.
+            rooms_there = [
+                k
+                for k, s in enumerate(storeys)
+                if s.room is not None and abs(s.floor.z - main.floor.z) < SPLIT_LEVEL
+                and grid.sample(s.room, column.centre[None])[0]
+            ]
+            k = rooms_there[0] if rooms_there else next(k for k, s in enumerate(storeys) if s is main)
+            column.height += main.floor.z - storeys[k].floor.z
+            columns_of[k].append(column)
+            for walls in walls_of:
+                walls[:] = [w for w in walls if not is_column(w, column)]
+    for storey, walls in zip(storeys, walls_of):
+        add_openings(
+            points,
+            walls,
+            lambda w: (foot(w, storey), wall_height(w, storey, roofs, maps)),
+        )
     order = sorted(range(len(storeys)), key=lambda k: storeys[k].elevation)
-    storeys, walls_of = [storeys[k] for k in order], [walls_of[k] for k in order]
+    storeys, walls_of, columns_of = [[of[k] for k in order] for of in (storeys, walls_of, columns_of)]
     log("%d floor level(s) and %d roof plane(s) found" % (len(storeys), len(roofs)))
 
     result = {
+        "engine": __version__,
         "units": "metres",
         "levels_given": bool(levels),
         "storeys": [],
@@ -141,8 +167,14 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             "%.0f m2 and the space above it." % settings.min_level_area
         )
     floors_of = trace_floors(points, storeys, walls_of, mains, maps, closed, grid, settings)
-    for number, (storey, walls, floors) in enumerate(zip(storeys, walls_of, floors_of), 1):
-        log("Level %d: %d walls, %d floor area(s)" % (number, len(walls), len(floors)))
+    for number, (storey, walls, floors, columns) in enumerate(
+        zip(storeys, walls_of, floors_of, columns_of), 1
+    ):
+        kinds = [opening.kind for wall in walls for opening in wall.openings]
+        log(
+            "Level %d: %d walls, %d doors, %d windows, %d columns, %d floor area(s)"
+            % (number, len(walls), kinds.count("door"), kinds.count("window"), len(columns), len(floors))
+        )
         if levels and not storey.floor.area:
             result["warnings"].append(
                 "Level %d: no floor was found within %.0f mm of the chosen level, so only walls "
@@ -184,15 +216,49 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                         "thickness_measured": w.two_sided,
                         "coverage": round(w.coverage, 2),
                         "confidence": w.confidence,
-                        "base": float((storey.elevation if w.base is None else w.base) + shift[2]),
+                        "base": float(foot(w, storey) + shift[2]),
                         "height": round(wall_height(w, storey, roofs, maps), 3),
                         "under_roof": under_roof(w, storey, roofs),
+                        "openings": [
+                            {
+                                "kind": o.kind,
+                                "position": round((o.low + o.high) / 2, 3),  # centre, from the start
+                                "width": round(o.width, 3),
+                                "sill": round(o.sill, 3),  # above the wall's base
+                                "height": round(o.head - o.sill, 3),
+                                "confidence": o.confidence,
+                            }
+                            for o in w.openings
+                        ],
                     }
                     for w in walls
+                ],
+                "columns": [
+                    {
+                        "centre": (c.centre + shift[:2]).tolist(),
+                        "width": round(c.width, 3),
+                        "depth": round(c.depth, 3),
+                        "angle": float(c.angle),
+                        "round": c.round,
+                        "height": round(c.height, 3),
+                        "confidence": c.confidence,
+                    }
+                    for c in columns
                 ],
             }
         )
     return result
+
+
+def foot(wall, storey):
+    """Height at which a wall starts."""
+    return storey.elevation if wall.base is None else wall.base
+
+
+def is_column(wall, column):
+    """True if a short wall is really the given column."""
+    ends = np.array([wall.start, wall.end, (wall.start + wall.end) / 2]) - column.centre
+    return np.hypot(*ends.T).max() < np.hypot(column.width, column.depth) / 2 + 0.15
 
 
 def tells_indoors(storey, rooms, closed):
@@ -315,7 +381,7 @@ def under_roof(wall, storey, roofs):
 
 def wall_height(wall, storey, roofs, maps=()):
     """Up to the ceiling, or to the highest point where it meets a lower roof."""
-    base = storey.elevation if wall.base is None else wall.base
+    base = foot(wall, storey)
     if wall.top is not None:
         return float(wall.top - base)
     tops = [_roof_heights(wall, roofs[k]).max() for k in under_roof(wall, storey, roofs)]

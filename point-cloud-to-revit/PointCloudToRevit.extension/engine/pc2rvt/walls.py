@@ -7,7 +7,7 @@
 4. Tidy up: join pieces, align to the building axes and close corners.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy import ndimage
@@ -35,6 +35,11 @@ class Wall:
     confidence: float = 0.0
     base: float | None = None  # set when it starts below its storey's floor
     top: float | None = None  # set when it stops at the foot of the wall above
+    openings: list = field(default_factory=list)
+
+    @property
+    def is_sheet(self):
+        return not self.two_sided and self.thickness == SHEET_THICKNESS
 
     @property
     def length(self):
@@ -343,7 +348,7 @@ def pair_faces(faces, rooms, settings):
         # Through a thin wall, the far face can seem to have the room behind it.
         # What counts then is that there is nothing between the faces.
         if inward_a or inward_b:
-            if thickness > 0.25:
+            if thickness > 0.35:
                 continue
             t = np.arange(low, high, 0.05)[:, None]
             between = a.origin + t * a.direction + gap / 2 * a.normal
@@ -476,13 +481,10 @@ def drop_overlaps(walls):
     """
     kept = []
 
-    def is_sheet(wall):
-        return not wall.two_sided and wall.thickness == SHEET_THICKNESS
-
-    order = sorted(walls, key=lambda w: (is_sheet(w), -w.length * (1.3 if w.two_sided else 1)))
+    order = sorted(walls, key=lambda w: (w.is_sheet, -w.length * (1.3 if w.two_sided else 1)))
     for wall in order:
         # A thin sheet just in front of a wall is a curtain, cupboard door or cladding.
-        sheet = is_sheet(wall)
+        sheet = wall.is_sheet
         if not any(
             covers(other, wall, max(0.45 * (wall.thickness + other.thickness), 0.45 * sheet))
             for other in kept

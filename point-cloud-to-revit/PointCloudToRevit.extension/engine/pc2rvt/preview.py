@@ -16,7 +16,10 @@ table{border-collapse:collapse;margin:12px 0 32px}td,th{padding:3px 14px 3px 0;t
 </style><h1>Check before creating</h1>
 <p class="key">Walls:<span style="background:#1c7c54"></span>confidence 0.75 or more
 <span style="background:#d98200"></span>0.5 to 0.75<span style="background:#c62f2f"></span>below 0.5
-<span style="border:2px solid #2f6fd0;box-sizing:border-box"></span>floor outline.
+<span style="border:2px solid #2f6fd0;box-sizing:border-box"></span>floor outline.<br>
+<span style="border:2px solid #7a3ea8;background:#fff;box-sizing:border-box"></span>door or other opening from the floor
+<span style="border:2px solid #0e8fb3;background:#c9eef7;box-sizing:border-box"></span>window
+<span style="background:#1d2733"></span>column. Hold the pointer over one to see its size.<br>
 Dashed walls were scanned from one side, so their thickness is assumed. Grey is the scan.</p>
 %s"""
 
@@ -48,10 +51,11 @@ def _plan(points, storey):
         storey["floors"],
         storey["walls"],
         [],
+        storey["columns"],
     )
 
 
-def _drawing(band, floors, walls, roofs):
+def _drawing(band, floors, walls, roofs, columns=()):
     if not len(band):
         return ""
     low, high = band.min(axis=0) - 0.5, band.max(axis=0) + 0.5
@@ -99,6 +103,46 @@ def _drawing(band, floors, walls, roofs):
                 html.escape(label),
             )
         )
+        for opening in wall["openings"]:
+            door = opening["kind"] == "door"
+            middle, half = a + opening["position"] * d, opening["width"] / 2 * d
+            side = n * 1.0 if wall["thickness"] > 0.1 else n * 0.1 / wall["thickness"]
+            text = "%s in wall %d: %.0f x %.0f mm" % (
+                "Door" if door else "Window",
+                number,
+                opening["width"] * 1000,
+                opening["height"] * 1000,
+            )
+            if not door:
+                text += ", sill at %.0f mm" % (opening["sill"] * 1000)
+            corners = (middle - half + side, middle + half + side, middle + half - side, middle - half - side)
+            parts.append(
+                '<polygon points="%s" fill="%s" stroke="%s" stroke-width=".04"><title>%s</title></polygon>'
+                % (
+                    " ".join(xy(p) for p in corners),
+                    "#fff" if door else "#c9eef7",
+                    "#7a3ea8" if door else "#0e8fb3",
+                    text,
+                )
+            )
+    for column in columns:
+        size = np.array([column["width"], column["depth"]]) / 2
+        c, s = np.cos(column["angle"]), np.sin(column["angle"])
+        turn = np.array([[c, s], [-s, c]])
+        steps = (
+            [(np.cos(t), np.sin(t)) for t in np.linspace(0, 2 * np.pi, 24, endpoint=False)]
+            if column["round"]
+            else [(1, 1), (-1, 1), (-1, -1), (1, -1)]
+        )
+        parts.append(
+            '<polygon points="%s" fill="#1d2733"><title>Column: %.0f x %.0f mm, confidence %.2f</title></polygon>'
+            % (
+                " ".join(xy(column["centre"] + (p * size) @ turn) for p in np.array(steps)),
+                column["width"] * 1000,
+                column["depth"] * 1000,
+                column["confidence"],
+            )
+        )
     for number, roof in enumerate(roofs, 1):
         outline = np.array(roof["outline"])
         middle = xy(outline.mean(axis=0)).split(",")
@@ -143,7 +187,7 @@ def write_preview(path, points, result):
         slab = storey["slab_thickness"]
         body.append(
             "<h2>%s %d</h2>%s<table><tr><th>Elevation<td>%.3f m<tr><th>Floor to ceiling<td>%.3f m"
-            "<tr><th>Slab thickness<td>%s<tr><th>Walls<td>%d<tr><th>Floor areas<td>%d</table>"
+            "<tr><th>Slab thickness<td>%s<tr><th>Walls<td>%d<tr><th>Doors<td>%d<tr><th>Windows<td>%d<tr><th>Columns<td>%d<tr><th>Floor areas<td>%d</table>"
             % (
                 "Room off the main level," if storey["annex"] else "Level",
                 number,
@@ -152,6 +196,11 @@ def write_preview(path, points, result):
                 storey["height"],
                 "%.0f mm" % (slab * 1000) if slab else "not measured",
                 len(storey["walls"]),
+                *(
+                    sum(o["kind"] == kind for w in storey["walls"] for o in w["openings"])
+                    for kind in ("door", "window")
+                ),
+                len(storey["columns"]),
                 len(storey["floors"]),
             )
         )

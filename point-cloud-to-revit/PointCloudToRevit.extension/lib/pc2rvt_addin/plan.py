@@ -13,6 +13,16 @@ def nearest(value, options, key):
     return best
 
 
+def size_name(name, sizes):
+    """Name of a type made to size, such as "Single 920 x 2040 mm (scan)"."""
+    return "{} {} mm (scan)".format(name, " x ".join("{:.0f}".format(s * 1000) for s in sizes))
+
+
+def round_size(metres, step=0.01):
+    """To the nearest 10 mm, so that equal doors share one type."""
+    return round(metres / step) * step
+
+
 def clean_loop(loop, shortest):
     """Drop points closer together than Revit's shortest allowed line."""
     out = []
