@@ -213,8 +213,11 @@ def _in_mask(uv, mask, origin):
     return result
 
 
-def _straighten(points, frame, low, high, mask, origin):
-    """Turn the frame a little, so that one rail stays in the same place from end to end."""
+def _straighten(points, frame, low, high, mask, origin, level=True):
+    """Turn the frame a little, so that one rail stays in the same place from end to end.
+
+    level keeps the second axis horizontal.
+    """
     for _ in range(2):
         local = points @ frame.T
         inside = (local[:, 0] >= low) & (local[:, 0] <= high) & _in_mask(local[:, 1:], mask, origin)
@@ -236,19 +239,89 @@ def _straighten(points, frame, low, high, mask, origin):
                 off = np.abs(rows[:, k] - np.polyval(line, rows[:, 0] - middle))
                 keep = off <= max(0.002, 2 * np.median(off))
             turn.append(line[0])
-        frame = _frame(frame[0] + turn[0] * frame[1] + turn[1] * frame[2])
+        way = frame[0] + turn[0] * frame[1] + turn[1] * frame[2]
+        if level:
+            turned = _frame(way)
+            # Positions along the run stay valid only if it keeps pointing the same way.
+            frame = turned if turned[0] @ frame[0] > 0 else turned * [[-1], [-1], [1]]
+        else:
+            way = way / np.linalg.norm(way)
+            across = np.cross(frame[2], way)
+            across = across / np.linalg.norm(across)
+            frame = np.array([way, across, np.cross(way, across)])
     return frame
 
 
-def _walls(parts, rails):
-    """The large parts that a handrail could be fixed to: upright and higher than the rail."""
-    top = max(high[1] for _, _, _, high in rails)
-    return [p for p in parts if p[0] == "large" and p[3][1] > top + 0.08 and p[3][1] - p[2][1] > 0.4]
+def _split_large(parts, local, origin, rail):
+    """(walls, panels) among the large upright parts, each as (mask, points across, low, high).
+
+    A panel stands right below the rail. A wall is beside it, and usually goes on above it. The
+    shadow of the rail can cut a wall in two, so its lower half alone counts as well.
+    """
+    walls, panels = [], []
+    centre, half = rail["centre"][0], rail["width"] / 2
+    for kind, mask, corner, far in parts:
+        if kind != "large" or far[1] - corner[1] < 0.25:
+            continue
+        across = local[_in_mask(local[:, 1:], mask, origin), 1]
+        if len(across) < 20 or np.ptp(np.quantile(across, [0.05, 0.95])) > 0.4:
+            continue  # a floor or a flight of stairs
+        beside = min(abs(np.quantile(across, q) - centre) for q in (0.05, 0.5, 0.95))
+        if far[1] > rail["centre"][1] + rail["height"] / 2 + 0.08 or beside > half + 0.025:
+            walls.append((mask, across, corner[1], far[1]))
+        else:
+            panels.append((mask, across, corner[1], far[1]))
+    return walls, panels
 
 
-def _section_of(local, mask, origin):
-    """Section of a rail, from the points in its cells."""
-    return fit_section(local[_in_mask(local[:, 1:], mask, origin), 1:])
+def _without_sag(local):
+    """Move each short piece of a rail to where the middle of the whole rail is."""
+    pieces = np.floor((local[:, 0] - local[:, 0].min()) / 0.12).astype(int)
+    usual = np.median(local[:, 1:], axis=0)
+    moves = np.zeros((pieces.max() + 1, 2))
+    for k in range(len(moves)):
+        inside = pieces == k
+        if inside.sum() >= 15:
+            moves[k] = np.median(local[inside, 1:], axis=0) - usual
+    moves = ndimage.median_filter(moves, size=(3, 1), mode="nearest")
+    result = local.copy()
+    result[:, 1:] -= np.clip(moves, -0.01, 0.01)[pieces]
+    return result
+
+
+def _section_of(local, mask, raster, origin):
+    """Section of a rail, from the points around its cells.
+
+    Each rail is straightened by itself first. A rail that is a few millimetres out of line with
+    the others would otherwise be smeared into a thicker one.
+    """
+    wide = ndimage.binary_dilation(mask, iterations=2)
+    columns, rows = np.nonzero(mask)
+    lowest = rows.min()
+    under = raster[columns.min() : columns.max() + 1, max(0, lowest - 5) : max(0, lowest - 2)]
+    if under.size and under.max() > 0.3:
+        wide[:, :lowest] = False  # a panel or close balusters go on below
+    points = local[_in_mask(local[:, 1:], wide, origin)]
+    low, high = local[:, 0].min(), local[:, 0].max()
+    own = _straighten(points, np.eye(3), low, high, wide, origin, level=False)
+    turned = points @ own.T
+    raster, corner = _coverage(turned, turned[:, 0].min(), turned[:, 0].max())
+    # Posts, balusters and brackets that touch it fill only a part of the length.
+    chosen = _in_mask(turned[:, 1:], raster > 0.4 * raster.max(), corner)
+    section = fit_section(turned[chosen, 1:])
+    # A rail that sags between its posts is thicker than it should be, so try it without the sag.
+    level = _without_sag(turned)
+    raster, corner = _coverage(level, level[:, 0].min(), level[:, 0].max())
+    chosen = _in_mask(level[:, 1:], raster > 0.4 * raster.max(), corner)
+    other = fit_section(level[chosen, 1:])
+    if other is not None and (section is None or other["error"] < 0.8 * section["error"]):
+        section, turned = other, level
+    if section is not None:
+        # Back to the common frame, at the middle of the run.
+        middle = own.T @ np.array([(low + high) / 2] + section["centre"])
+        section["points"] = turned[:, 1:] - section["centre"]
+        section["centre"] = [float(middle[1]), float(middle[2])]
+    return section
 
 
 def _top_of(section):
@@ -376,7 +449,7 @@ def _floor(points, s_of, w_of, near, top):
 def _extent(local, mask, origin):
     """Where along the scan this rail starts and ends."""
     on_it = _in_mask(local[:, 1:], mask, origin)
-    return _longest(local[on_it, 0], 0.12)
+    return _longest(local[on_it, 0], 0.12) if on_it.sum() > 1 else (0.0, 0.0)
 
 
 def _measure(points, frame, low, high):
@@ -396,6 +469,8 @@ def _measure(points, frame, low, high):
         return None
     best = max(rails, key=lambda p: (raster * p[1]).sum())
     low, high = _extent(local, best[1], origin)
+    if high - low < 0.3:
+        return None
     raster, origin = _coverage(local, low, high)
     parts = _parts(raster, origin)
     rails = [p for p in parts if p[0] == "rail"]
@@ -424,7 +499,8 @@ def detect_handrail(points, log=print):
         if measured is None:
             continue
         raster, rails, low, high = measured[2], measured[5], measured[6], measured[7]
-        value = (high - low) * sum(raster[p[1]].max() for p in rails)
+        # The longest rail decides. Across a stair, every tread and riser gives a short one.
+        value = (high - low) * max(raster[p[1]].max() for p in rails)
         if value > score:
             best, score = measured, value
     if best is None:
@@ -445,7 +521,7 @@ def detect_handrail(points, log=print):
 
     measured = []
     for _, mask, corner, far in rails:
-        section = _section_of(local, mask, origin)
+        section = _section_of(local, mask, raster, origin)
         if section is None or max(section["width"], section["height"]) < 0.008:
             continue
         measured.append((section, mask, corner, far))
@@ -462,7 +538,7 @@ def detect_handrail(points, log=print):
     def height(section):
         return _top_of(section) / upright - zero
 
-    walls = _walls(parts, [(None, None, None, item[3]) for item in measured])
+    walls, panels = _split_large(parts, local, origin, top)
     centre = top["centre"][0]
     s, u, w = level_of(points), local[:, 1], height_of(points)
     floor = _floor(points, level_of, height_of, np.abs(u - centre) < 0.7, height(top))
@@ -474,15 +550,14 @@ def detect_handrail(points, log=print):
     bottom = (floor if floor is not None else height(top) - 0.9) + 0.05
     near = np.abs(u - centre) < 0.12
     wall = None
-    for _, mask, corner, far in walls:
-        gap = max(corner[0] - centre, centre - far[0], 0.0)
-        side = 1 if (corner[0] + far[0]) / 2 > centre else -1
-        if gap < 0.35 and (wall is None or gap < wall["distance"]):
-            face = u[_in_mask(local[:, 1:], mask, origin) & (np.abs(w) < 0.4)]
-            if len(face) >= 20:
-                gap = max(0.0, side * (np.quantile(face, 0.5) - centre))
-            wall = {"side": "left" if side > 0 else "right", "distance": float(gap)}
-            near &= (u < corner[0] - 0.012) if side > 0 else (u > far[0] + 0.012)
+    for mask, across, *_ in walls:
+        # Only the part near the rail counts, because walls are seldom quite upright.
+        close = u[_in_mask(local[:, 1:], mask, origin) & (np.abs(w) < 0.4)]
+        face = float(np.median(close if len(close) >= 20 else across)) - centre
+        if abs(face) < 0.35 and (wall is None or abs(face) < wall["distance"]):
+            wall = {"side": "left" if face > 0 else "right", "distance": abs(face)}
+    if wall:
+        near &= (u - centre) * (1 if wall["side"] == "left" else -1) < wall["distance"] - 0.015
     skip = []
     for section, *_ in measured:
         # The points of a rail reach a little further than its shape.
@@ -493,13 +568,11 @@ def detect_handrail(points, log=print):
     posts, balusters = _sort_uprights(found)
 
     panel = None
-    for kind, mask, corner, far in parts:
-        beside = max(corner[0] - centre, centre - far[0], 0.0)
-        if kind == "large" and far[1] <= top["centre"][1] + 0.03 and beside < 0.06 and far[1] - corner[1] > 0.25:
-            if far[0] - corner[0] < 0.4:
-                thickness, middle = _faces(u[_in_mask(local[:, 1:], mask, origin)])
-                panel = {"thickness": thickness, "offset": middle,
-                         "top": float(far[1] / upright - zero), "foot": float(corner[1] / upright - zero)}
+    for mask, across, foot, head in panels:
+        if panel is None or head - foot > panel["top"] - panel["foot"]:
+            thickness, middle = _faces(across)
+            panel = {"thickness": thickness, "offset": middle,
+                     "top": float(head / upright - zero), "foot": float(foot / upright - zero)}
     if panel is None and solid > 0.8:
         band = near & (w > bottom) & (w < skip[0][0])
         thickness, middle = _faces(u[band])
@@ -552,7 +625,7 @@ def detect_handrail(points, log=print):
         panel["foot"] -= base
 
     pictures = {
-        "section": (local[:, 1:], [m[0]["centre"] for m in measured]),
+        "sections": [m[0]["points"] for m in measured],
         "side": np.column_stack([s - s.min(), w - base])[np.abs(u - centre) < 0.35],
     }
     result = {

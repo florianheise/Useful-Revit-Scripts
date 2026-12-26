@@ -120,7 +120,24 @@ def test_cap_on_a_solid_panel():
     scene.plane((0, -0.05, 0), (2, 0, 0), (0, 0, 0.96))
     result = detect(scene.scan(AROUND, turn=5))
     assert result["kind"] == "panel"
-    assert result["rails"][0]["width"] == pytest.approx(0.15, abs=0.005)
+    top = result["rails"][0]
+    assert top["shape"] == "rectangle"
+    assert (top["width"], top["height"]) == pytest.approx((0.15, 0.04), abs=0.005)
+
+
+def test_profile_stops_above_close_balusters():
+    result = detect(balustrade(baluster=bar(0.04), spacing=0.12).scan(AROUND, turn=5))
+    assert result["kind"] == "balusters"
+    top = result["rails"][0]
+    assert top["shape"] == "rectangle"
+    assert (top["width"], top["height"]) == pytest.approx((0.065, 0.042), abs=0.005)
+
+
+def test_tube_on_a_wall_seen_only_from_above():
+    result = detect(wall_rail().scan([(0.3, -1.0, 2.4)]))
+    assert result["kind"] == "wall"
+    assert result["rails"][0]["shape"] == "round"
+    assert result["rails"][0]["width"] == pytest.approx(0.0424, abs=0.004)
 
 
 def test_only_a_wall_is_no_handrail():

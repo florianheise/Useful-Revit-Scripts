@@ -121,8 +121,11 @@ def fit_section(points):
     round_misfit = _misfit(circle_error(circle), sector)
     square_misfit = _misfit(box_error(box), sector)
     fits = round_misfit < max(1.25 * square_misfit, square_misfit + 0.0004)
+    if len(np.unique(sector)) < 0.7 * SECTORS and round_misfit < 0.001:
+        # Seen from one side, a tube can pass for many shapes. The tube is the likely one.
+        fits = round_misfit < square_misfit + 0.0008
     # A flat face is also part of a circle, but of a far larger one.
-    if fits and circle[2] < 0.65 * reach and round_error < 1.3 * square_error + 0.0004:
+    if fits and circle[2] < 0.9 * reach and round_error < 1.3 * square_error + 0.0004:
         misfit = round_misfit
         kind, middle, error = "round", circle[:2], round_error
         width = height = 2 * circle[2]

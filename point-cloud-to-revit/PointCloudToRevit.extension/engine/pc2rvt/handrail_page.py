@@ -44,10 +44,10 @@ def size_text(part, across="width", other="height"):
     return "%s x %s mm" % (_mm(part[across]), _mm(part[other]))
 
 
-def _section(rail, points, centre, zoom=2600):
+def _section(rail, points, zoom=2600):
     """One cross-section with its size, looking along the run."""
     half = max(rail["width"], rail["height"]) / 2 + 0.02
-    near = points[(np.abs(points - centre) < half).all(axis=1)] - centre
+    near = points[(np.abs(points) < half).all(axis=1)]
     near = near[np.linspace(0, len(near) - 1, min(len(near), 2500)).astype(int)] if len(near) else near
     side = 2 * half * zoom
 
@@ -121,7 +121,6 @@ def notes(result):
 
 
 def write_page(path, result, pictures):
-    points, centres = pictures["section"]
     rows = []
     for rail in result["rails"]:
         rows.append((ROLES[rail["role"]], SHAPES[rail["shape"]], size_text(rail), _mm(rail["top"]) + " mm",
@@ -136,7 +135,7 @@ def write_page(path, result, pictures):
     if result["kind"] == "wall":
         rows.append(("Clear gap to the wall", "", _mm(result["rails"][0]["clearance"]) + " mm", "", "", ""))
     table = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % html.escape(cell) for cell in row) for row in rows)
-    figures = "".join(_section(r, points, np.array(c)) for r, c in zip(result["rails"], centres))
+    figures = "".join(_section(r, p) for r, p in zip(result["rails"], pictures["sections"]))
     page = PAGE % (
         TITLES[result["kind"]], "s" if len(result["rails"]) > 1 else "", figures,
         _side(result, pictures["side"]), table,
