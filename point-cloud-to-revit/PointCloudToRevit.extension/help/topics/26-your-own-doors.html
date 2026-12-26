@@ -1,0 +1,17 @@
+<!--
+title: Use the scanned doors and windows
+group: Tutorials
+buttons: Types.panel/Door type.pushbutton; Types.panel/Window type.pushbutton
+-->
+<p>Make a family from one door or window in the scan, then use it for the openings of the building.</p>
+<p class="untested">New: these buttons have not been run in Revit yet. Try them in a copy of your model first.</p>
+<ol class="steps">
+<li>Pick a door that was scanned from both sides, if there is one. Set the section box tightly around it.
+<figure class="drawing"><img src="images/box-door.svg" alt="One door inside a dashed box with some wall on both sides and above"><figcaption>One door, the floor, and at least 100 mm of wall on both sides and above.</figcaption></figure></li>
+<li>Click <a href="#door-type">Door type</a>. Check the measured door in your browser, choose the size and name the family.</li>
+<li>Do the same for a window with <a href="#window-type">Window type</a>.</li>
+<li>Set the section box around the building again.</li>
+<li>Run <b>Detect</b>, unless you have already done so for this building.</li>
+<li>Click <b>Create</b>. When it asks for the type for the doors and for the windows, choose your new families. Create makes a type for each scanned size.</li>
+</ol>
+<p>Create uses one family for all doors and one for all windows. Change single ones afterwards with the type selector in Revit.</p>

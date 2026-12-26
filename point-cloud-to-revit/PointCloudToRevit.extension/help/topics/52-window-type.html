@@ -1,0 +1,25 @@
+<!--
+title: Window type
+group: Tools
+buttons: Types.panel/Window type.pushbutton
+-->
+<p>Makes a loadable window family from one window in the scan.</p>
+<p class="untested">New: this button has not been run in Revit yet.</p>
+<ol class="steps">
+<li>Open a 3D view and set its section box around the window, up to 6 m long. Include at least 100 mm of wall on every side, and the floor if you can, so that the sill height is measured.
+<figure class="drawing"><img src="images/box-window.svg" alt="One window inside a dashed box with wall on every side and the floor"></figure></li>
+<li>Click <b>Window type</b>. The measured window opens in your browser. Check it.</li>
+<li>If Revit asks, say whether the picture shows the window from inside or from outside.</li>
+<li>Confirm or correct the width and height of the opening, then name the family. It is loaded into the model.</li>
+<li>Place it with <b>Architecture &gt; Window</b>, or choose it when you click <b>Create</b>.</li>
+</ol>
+<h2>What is measured</h2>
+<p>The opening, the sill height, each pane, the bars between them, how deep the frame sits in the wall, and the architraves. Panes at different depths are made as sliding sashes.</p>
+<h2>For a good result</h2>
+<ul>
+<li>Raise blinds and open curtains before you scan.</li>
+<li>Scan from both sides if you can. From one side, 60 mm is assumed for the depth of the bars.</li>
+<li>Only rectangular windows are found. A window that reaches the floor or the edge of the section box is not found.</li>
+<li>Handles, sill boards, flyscreens and which way a pane opens are not made.</li>
+</ul>
+<p>If Revit's template <b>Metric Window.rft</b> is not found, you are asked for it.</p>

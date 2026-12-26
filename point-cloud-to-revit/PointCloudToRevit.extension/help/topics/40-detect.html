@@ -1,0 +1,29 @@
+<!--
+title: Detect
+group: Tools
+buttons: Convert.panel/Detect.pushbutton
+-->
+<p>Reads the scan inside the section box and finds floors, walls, doors, windows, columns, ceilings, soffits and roofs. It shows them on a plan in your browser and does not change the model. The tutorial <a href="#first-building">Model your first building</a> goes through it step by step.</p>
+<h2>What it asks</h2>
+<ul>
+<li><b>Point cloud</b>, if there is more than one. Select one first to skip the question.</li>
+<li><b>Levels.</b> Find them in the scan, or use yours. With yours, floors and walls sit exactly on them. They must be within 400 mm of the scanned floor.</li>
+<li><b>Survey drawing</b>, if a DWG is linked. See below.</li>
+<li><b>Thickness</b> for walls scanned from one side only.</li>
+</ul>
+<h2>Use a survey drawing</h2>
+<p>A linked DWG can fill gaps in the scan. The scan always takes priority. This has not been tried with a real survey yet.</p>
+<ol class="steps">
+<li>Link the drawing in this model, in its right place on the point cloud.</li>
+<li>Click <b>Detect</b> and choose the drawing.</li>
+<li>Tick the layers with the outline of the building or its walls, then the layers with roof edges. Likely ones are already ticked.</li>
+</ol>
+<p>Walls that come from the drawing say "Survey drawing, not scanned" in their Comments.</p>
+<h2>What to look out for</h2>
+<ul>
+<li>Glazed walls, and walls that were scanned thinly, are often missed.</li>
+<li>Curtains, tall cupboards, shelves and fences can come out as walls, doors or windows.</li>
+<li>Openings behind curtains or furniture can be missed. So can a closed garage door that is flush with the wall.</li>
+<li>Parts of a roof that were hardly scanned are dashed. They follow from the other slopes, so check them.</li>
+<li>Stairs, services, and vaulted, conical or domed roofs are not modelled.</li>
+</ul>

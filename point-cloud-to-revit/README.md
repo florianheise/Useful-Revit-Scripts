@@ -11,7 +11,7 @@ A pyRevit extension that turns a linked ReCap point cloud into native Revit floo
 3. Download this repository and run `install_engine.bat` in this folder. It installs numpy and scipy into `%LOCALAPPDATA%\PointCloudToRevit`, separate from any other Python.
 4. In Revit, open pyRevit > Settings > Custom Extension Directories, add this folder (the one holding `PointCloudToRevit.extension`), then save and reload.
 
-A **Point Cloud** tab appears.
+A **Point Cloud** tab appears. Click **Help** on it for step-by-step tutorials and an explanation of every button. How to add a topic is in [`help/README.md`](PointCloudToRevit.extension/help/README.md).
 
 ## Use
 

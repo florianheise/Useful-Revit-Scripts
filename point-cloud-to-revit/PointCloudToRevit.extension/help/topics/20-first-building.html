@@ -1,0 +1,27 @@
+<!--
+title: Model your first building
+group: Tutorials
+-->
+<p>From a linked scan to walls, floors, openings, ceilings and roofs. Start with one storey of a small building, so that you see each step quickly.</p>
+<ol class="steps">
+<li><b>Prepare the view.</b> Link the scan and set a section box around one or two storeys, as shown in <a href="#start">Before you start</a>.</li>
+<li><b>Click Detect.</b> If the model has levels in that area, choose between <b>Find the floor levels in the scan</b> and <b>Use levels from this model</b>. Pick your own levels if you have already set them out.</li>
+<li><b>Choose a survey drawing</b> if one is linked, or go on with only the scan. You are only asked if the model holds a linked DWG.</li>
+<li><b>Enter a wall thickness</b> for walls that were scanned from one side only. External walls are often like this when nobody scanned outside.</li>
+<li><b>Wait</b> while it reads the scan. Nothing in your model changes. A plan then opens in your browser.</li>
+<li><b>Check the plan.</b> Compare it with the grey scan underneath.
+<figure><img src="images/preview.png" alt="Plan with green walls, light blue windows, white doors and dark columns over a grey scan"><figcaption>The plan of a made-up example building.</figcaption></figure>
+<table>
+<tr><td>Green wall</td><td>Most certain</td></tr>
+<tr><td>Orange or red wall</td><td>Less certain. Red ones are often curtains, cupboards or fences</td></tr>
+<tr><td>Dashed wall</td><td>Scanned from one side, so its thickness is the one you entered</td></tr>
+<tr><td>Purple outline</td><td>Door, or another opening from the floor up</td></tr>
+<tr><td>Light blue</td><td>Window</td></tr>
+<tr><td>Dark shape</td><td>Column</td></tr>
+</table></li>
+<li><b>Correct mistakes.</b> Click <b>Mark up</b> if something is wrong. See <a href="#correct-the-plan">Correct the plan</a>. Skip this if the plan is right.</li>
+<li><b>Click Create</b> and answer its questions: which walls to keep, your floor type, what to use for doors, windows, columns, ceilings and roofs, and how to handle levels. You do not choose a wall type, because Create makes one for each measured thickness.</li>
+<li><b>Read the report</b> that appears. It lists what was made and what Revit refused.</li>
+<li><b>Check the model against the scan.</b> If it is not what you want, one <b>Undo</b> takes everything out. Correct the plan and click <b>Create</b> again.</li>
+</ol>
+<p>Undo before you create a second time. Create adds new elements and does not replace the ones from before.</p>
