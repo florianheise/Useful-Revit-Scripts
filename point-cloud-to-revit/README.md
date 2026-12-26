@@ -27,6 +27,23 @@ Create makes the wall types itself, in steps of 10 mm. They are named after thei
 
 Each new element's Comments parameter records the measured thickness and, for walls, the confidence.
 
+## Make a door type
+
+**Door type** makes a loadable door family from one door in the scan.
+
+1. Open a 3D view and set its section box around the door, up to 5 m long. Include the floor and at least 100 mm of wall on both sides and above. If the door stands open, include the whole leaf.
+2. Click **Door type**. A page with the measured door over the scan opens in your browser. Check it.
+3. In Revit, choose the measured size or the nearest Australian standard leaf size, and give the family a name.
+
+It measures the width between the frame, the height, the leaf thickness, how far the leaf is set back, the architraves on both sides, one pane of glass, single or double leaves, the hinge side and the side it opens to. What the scan does not show is assumed, and the page and the report say so. Handles, panels and mouldings on the leaf, sidelights, fanlights and sliding doors are not made.
+
+The family is built from Revit's own template, `Metric Door.rft`. If that is not installed, you are asked for it. The family is loaded into the model and saved in `%LOCALAPPDATA%\PointCloudToRevit\families`. Its width, height, architraves, leaf and materials are type parameters. The door opens to the exterior side of the family. After making it, the add-on tries another size and tells you if a part does not follow. You can choose the family for the doors in **Create**.
+
+- Scan both sides of the door if you can. From one side, the wall thickness and often the leaf thickness stay unknown.
+- A door that is seen only from the side it opens away from is narrowed by its door stops. 12 mm is added for each.
+- An open leaf that hides the wall next to it makes the width up to 30 mm less exact.
+- A closed door that is level with the wall and has no architrave cannot be measured from that side.
+
 ## Correct the plan
 
 **Mark up** opens the plan in your browser, over a picture of the scan. Use a mouse, a pen or a finger. It saves as you go, and **Undo** takes any step back. The original result is kept.
@@ -126,8 +143,8 @@ It gives a first draft to check, not a finished model.
 
 | Part | Runs in | Does |
 | --- | --- | --- |
-| `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements |
-| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns, ceilings and roofs, draws the preview, runs the mark-up page |
+| `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements and families |
+| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns, ceilings and roofs, draws the preview, runs the mark-up page, measures single doors |
 
 Revit limits how many points it returns per request, and returns an arbitrary subset if more would match. The add-on asks for 500,000 at a time. Any tile that comes back full is halved and read again, so no points are silently lost.
 
@@ -142,9 +159,10 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating, curves included, were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. After it was corrected, a second run made 140 walls, 31 ceilings and soffits and 21 roofs, and none of the roofs had to be made in another way. One roof stopped short of its ridge there. That is corrected too, but not run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
+- **Door type:** simulated scans of doors, closed, open at 15 to 135 degrees, double, glazed, and seen from one or both sides. Width and height came out within 10 mm, except up to 30 mm in width where the open leaf hid the wall. On four doors of the school in the 3DSES dataset, three seen from the corridor and one from its office, the widths were 932 to 952 mm and the heights 2052 to 2056 mm. Hinge sides were right by eye. There is no tape measure to compare with. Making the family was run in IronPython 2.7 and 3.4 with a stand-in for Revit that keeps the constraints.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
 - **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The roof built from traced lines had the same ridge height as before, within 20 mm. The automatic layout was run on eight houses in an open aerial photo of Auckland (LINZ, CC BY 4.0) with made-up walls: on seven it kept the right layout it was given, and on the eighth it found the gables that were missing from it. Where a step in the roof was left out of the walls, it stayed missing. With the scan of the real house and one real picture, it gave two separate pyramid roofs with low roofs beside them, as the picture shows, also when the picture was up to 600 mm out of place.
 - **Survey drawing:** made-up drawings, some up to 800 mm out of place and turned with the building. On the scan of the real house, with a made-up outline 700 mm out of place, it was put back within 10 mm. Reading a drawing was run with a stand-in for Revit. No real survey has been tried.
-- **Not confirmed in Revit:** reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
+- **Not confirmed in Revit:** Door type, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.

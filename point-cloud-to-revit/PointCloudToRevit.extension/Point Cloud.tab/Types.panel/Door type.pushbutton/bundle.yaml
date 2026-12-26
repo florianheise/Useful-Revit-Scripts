@@ -1,0 +1,2 @@
+title: "Door\ntype"
+tooltip: Makes a door family from one door in the point cloud. Set the section box of a 3D view around the door first. It measures the size, leaf, hinge side, architraves and glass, and loads the family into the model.

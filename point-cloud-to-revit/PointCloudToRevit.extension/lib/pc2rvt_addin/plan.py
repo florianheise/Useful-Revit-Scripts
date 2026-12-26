@@ -246,3 +246,18 @@ def guess_layers(names, words):
         if any(word in plain for word in words) and not any(word in plain for word in OTHER_WORDS):
             picked.append(name)
     return picked
+
+
+STANDARD_LEAVES = (0.42, 0.47, 0.52, 0.57, 0.62, 0.67, 0.72, 0.77, 0.82, 0.87, 0.92, 1.02)
+STANDARD_HEIGHTS = (2.04, 2.34, 2.40)
+CLEARANCE = 0.005  # the frame is about this much wider than the leaf
+
+
+def standard_door(width, height, leaves=1):
+    """The Australian standard leaf size (width of the opening, height) that a door was made for, or None."""
+    leaf = (width - CLEARANCE) / leaves
+    near = nearest(leaf, STANDARD_LEAVES, lambda v: v)
+    tall = nearest(height, STANDARD_HEIGHTS, lambda v: v)
+    if abs(near - leaf) > 0.015 or abs(tall - height) > 0.020:
+        return None
+    return near * leaves, tall
