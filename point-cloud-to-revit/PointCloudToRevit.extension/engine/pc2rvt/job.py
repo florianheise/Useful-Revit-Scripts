@@ -40,14 +40,21 @@ def load_scan(path):
         return scan["points"].T * float(scan["step"]) + scan["origin"]
 
 
-def run_job(folder, log=print):
+def load_points(folder):
+    """The points that the add-on read into a job folder, in model metres."""
     with open(os.path.join(folder, "job.json"), encoding="utf-8") as f:
         job = json.load(f)
     raw = np.fromfile(os.path.join(folder, "points.f32"), "<f4")
     if len(raw) % 3:
         raise ValueError("points.f32 is incomplete. Run the extraction again.")
     matrix = np.array(job["transform"], float)
-    points = raw.reshape(-1, 3) @ matrix[:, :3].T + matrix[:, 3]
+    return raw.reshape(-1, 3) @ matrix[:, :3].T + matrix[:, 3]
+
+
+def run_job(folder, log=print):
+    with open(os.path.join(folder, "job.json"), encoding="utf-8") as f:
+        job = json.load(f)
+    points = load_points(folder)
     log("%d points read" % len(points))
 
     settings = Settings.from_dict(job.get("settings", {}))
