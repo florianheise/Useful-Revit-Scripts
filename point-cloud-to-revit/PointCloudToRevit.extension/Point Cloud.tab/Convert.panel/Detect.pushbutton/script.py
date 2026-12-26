@@ -1,0 +1,92 @@
+# -*- coding: utf-8 -*-
+"""Find floors and walls in a point cloud and show a preview."""
+import os
+
+from pyrevit import DB, forms, revit, script
+
+from pc2rvt_addin import cloud as reader
+from pc2rvt_addin import jobs
+
+SPACING = 0.020  # metres between the points read from Revit
+
+doc = revit.doc
+output = script.get_output()
+
+if not os.path.isfile(jobs.PYTHON):
+    forms.alert(
+        "The detection engine is not installed yet. Run install_engine.bat in the "
+        "point-cloud-to-revit folder, then try again.",
+        exitscript=True,
+    )
+
+clouds = [e for e in revit.get_selection() if isinstance(e, DB.PointCloudInstance)]
+if not clouds:
+    clouds = list(DB.FilteredElementCollector(doc).OfClass(DB.PointCloudInstance))
+if not clouds:
+    forms.alert("Link a ReCap point cloud into this model first.", exitscript=True)
+cloud = clouds[0]
+if len(clouds) > 1:
+    names = dict(("{} [{}]".format(c.Name, c.Id), c) for c in clouds)
+    picked = forms.SelectFromList.show(sorted(names), title="Choose a point cloud")
+    if not picked:
+        script.exit()
+    cloud = names[picked]
+
+low, high, frame, cropped = reader.region_of(revit.active_view, cloud)
+if not cropped and not forms.alert(
+    "This view has no active section box, so the whole point cloud will be read. That can "
+    "take a long time on a large scan.\n\nTo read less, cancel, open a 3D view and set a "
+    "section box around the area.",
+    ok=False,
+    yes=True,
+    no=True,
+    title="Read the whole point cloud?",
+):
+    script.exit()
+
+answer = forms.ask_for_string(
+    default="200",
+    prompt="Thickness in mm for walls scanned from one side only, such as external walls:",
+    title="Assumed wall thickness",
+)
+if not answer:
+    script.exit()
+try:
+    thickness = float(answer) / 1000
+except ValueError:
+    thickness = 0
+if not 0.05 <= thickness <= 1.0:
+    forms.alert("Enter a thickness between 50 and 1000 mm.", exitscript=True)
+
+folder = jobs.new_job()
+try:
+    with forms.ProgressBar(title="Reading points: {value} of {max_value} tiles", cancellable=True) as bar:
+
+        def progress(done, total):
+            bar.update_progress(done, total)
+            return not bar.cancelled
+
+        extracted = reader.extract(cloud, (low, high, frame), folder, SPACING, progress)
+    if extracted is None:
+        script.exit()
+    count, transform = extracted
+    jobs.write_json(
+        os.path.join(folder, "job.json"),
+        {
+            "document": doc.PathName or doc.Title,
+            "transform": transform,
+            "settings": {"default_wall_thickness": thickness},
+        },
+    )
+    output.print_md("Read **{:,}** points. Finding floors and walls.".format(count))
+    print(jobs.run_engine(folder))
+except (ValueError, RuntimeError) as error:
+    forms.alert(str(error), exitscript=True)
+finally:
+    # The raw points can be large and are not needed again.
+    points = os.path.join(folder, "points.f32")
+    if os.path.isfile(points):
+        os.remove(points)
+
+output.print_md("Check the preview in your browser. Then click **Create** to add the elements.")
+jobs.open_file(os.path.join(folder, "preview.html"))
