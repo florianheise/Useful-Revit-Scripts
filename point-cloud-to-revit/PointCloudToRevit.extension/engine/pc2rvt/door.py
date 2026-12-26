@@ -16,7 +16,7 @@ import numpy as np
 
 from .door_leaf import closed_leaf, handle_side, open_leaf
 from .door_preview import write_door_preview
-from .door_wall import faces_of, find_head, find_sides, floor_of, in_wall_frames, trim_of
+from .door_wall import faces_of, find_heads, find_sides, floor_of, in_wall_frames, trim_of
 from .geometry import thin
 from .job import load_points
 
@@ -25,6 +25,7 @@ WIDEST_LEAF = 1.25  # a wider opening is taken to have two leaves
 ASSUMED_LEAF = 0.035
 ASSUMED_WALL = 0.11
 CLEAR = 1.6  # least fit, without a leaf, for an opening to be a door
+STOP = 0.012  # usual size of a door stop
 SAME = 0.008  # smaller differences in width say nothing about the rebate
 MIN_WIDTH, MIN_HEIGHT = 0.50, 1.75
 TOO_FEW = (
@@ -72,8 +73,9 @@ def _measure(p, frame):
     low, high = widest.opening
     if high - low < MIN_WIDTH:
         raise ValueError(TOO_FEW)
-    head = find_head(p, sides, low, high)
-    if head is None or head < MIN_HEIGHT:
+    heads = find_heads(p, sides, low, high)
+    head = max((h for h in heads if h is not None), default=0)
+    if head < MIN_HEIGHT:
         raise ValueError(
             "The top of the door could not be found. Let the section box show at least 100 mm of wall above it."
         )
@@ -95,6 +97,9 @@ def _measure(p, frame):
             hinge = handle_side(p, sides[0], leaf, low, high)
             if hinge is not None:
                 hinge = -hinge
+    at_stops = 0
+    if pull is not None:
+        low, high, head, at_stops = _in_rebate(sides, heads, pull)
     if pull is None and len(seen) == 2 and all(side.reveal for side in seen):
         gain = [side.opening[1] - side.opening[0] for side in sides]
         if abs(gain[0] - gain[1]) > SAME:
@@ -119,13 +124,24 @@ def _measure(p, frame):
     if wall is None:
         notes.append("Only one side of the wall was scanned, so what the other side looks like is not known.")
     if leaves == 2:
+        if glass:
+            glass = None
+            notes.append("Glass in double doors is not made.")
         notes.append("The opening is {:.2f} m wide, so it is taken as a double door.".format(high - low))
+    if at_stops:
+        notes.append(
+            "Part of the frame was only seen from the other side, where the door stops narrow it. "
+            "12 mm was added there for each stop, {:.0f} mm to the width.".format(12 * at_stops)
+        )
     if any(side.hidden for side in sides):
         notes.append("The open leaf hides one side of the frame, so the width can be 10 mm or more off.")
     if not measured["leaf_thickness"]:
         notes.append("The thickness of the leaf could not be measured and is taken as 35 mm.")
 
     trims = [trim_of(p, side, low, high, head) for side in sides] + [None]
+    if wall is None and trims[0]:
+        trims[1] = trims[0]
+        notes.append("The other side gets the same architrave.")
     # Someone in front of the wall sees its axis run to the left, and from behind it to the right.
     outward = sides[pull].out if pull < len(sides) else -sides[0].out
     seen_from_front = outward > 0
@@ -141,8 +157,8 @@ def _measure(p, frame):
         "inset": float(max(inset or 0.0, 0.0)),
         "open_angle": float(angle),
         "hinge": "left" if hinge_left else "right",
-        "trim_pull": trims[pull] if pull < len(sides) else None,
-        "trim_push": trims[1 - pull] if len(sides) == 2 else trims[0] if pull == 1 else None,
+        "trim_pull": trims[pull],
+        "trim_push": trims[1 - pull],
         "glass": glass and _seen_from(glass, seen_from_front),
         "measured": measured,
         "notes": notes,
@@ -159,6 +175,28 @@ def _measure(p, frame):
         },
         "frame": frame,
     }
+
+
+def _in_rebate(sides, heads, pull):
+    """(low, high, head, number of upright stops allowed for) of the frame on the side that the leaf closes into.
+
+    What was not seen there is taken from the other side, where a stop stands in front of it.
+    """
+    here = sides[pull] if pull < len(sides) and sides[pull].opening else None
+    push = 1 - pull if len(sides) == 2 else 0
+    edges, stops = [], 0
+    for k, way in ((0, -1), (1, 1)):
+        if here and not here.borrowed[k]:
+            edges.append(here.opening[k])
+        elif sides[push].opening:
+            edges.append(sides[push].opening[k] + way * STOP)
+            stops += 1
+        else:
+            edges.append(here.opening[k])
+    head = heads[pull] if here else None
+    if head is None:
+        head = heads[push] + (0 if push == pull else STOP)
+    return edges[0], edges[1], head, stops
 
 
 def _pull_of_closed(sides, leaf, wall, thickness):

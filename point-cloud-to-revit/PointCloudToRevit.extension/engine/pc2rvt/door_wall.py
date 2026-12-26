@@ -45,6 +45,7 @@ class Side:
     score: float
     opening: tuple = None  # edges along the wall
     exact: tuple = (False, False)  # for each edge, True if the jamb was seen from its side
+    borrowed: tuple = (False, False)  # for each edge, True if it was taken from the other side
     hidden: bool = False  # True if an open leaf hides one edge, which was worked out from the leaf
     flush: bool = False  # True if the leaf is level with this face, and only a frame marks its edge
 
@@ -285,6 +286,7 @@ def _agree(a, b):
             if side.opening[k] != edge:
                 side.opening = tuple(edge if i == k else side.opening[i] for i in (0, 1))
                 side.exact = tuple(i != k and side.exact[i] for i in (0, 1))
+                side.borrowed = tuple(i == k or side.borrowed[i] for i in (0, 1))
 
 
 def _portal(strips, size):
@@ -340,16 +342,16 @@ def _reveal(x, other, depth, edge):
     return float(np.median(x[np.abs(x - middle) < 0.006]))
 
 
-def find_head(p, sides, low, high):
-    """Height of the top of the opening, or None."""
+def find_heads(p, sides, low, high):
+    """Height of the top of the opening on each side of the wall, None where it does not show."""
     u, v, z = p.T
     top = np.percentile(z, 99.7)
-    heads, seen = [], []
+    heads, exact = [None] * len(sides), [None] * len(sides)
+    if top < 1.85:
+        return heads
     middle = (u > low + 0.10) & (u < high - 0.10)
     span = (low + 0.10, high - 0.10)
-    if top < 1.85:
-        return None
-    for side in sides:
+    for k, side in enumerate(sides):
         if not side.opening:
             continue
         out = side.standing_out(v)
@@ -358,17 +360,16 @@ def find_head(p, sides, low, high):
         runs = [r for r in _runs(_fill(rows, 1)) if r[1] - r[0] >= 3]
         if not runs:
             continue
-        edge = _lip(z[kept], u[kept], 1.7 + runs[0][0] * CELL, 1) - (QUIRK if side.flush else 0)
+        heads[k] = _lip(z[kept], u[kept], 1.7 + runs[0][0] * CELL, 1) - (QUIRK if side.flush else 0)
         if not side.flush:
             slab = middle & (out < -0.006) & (out > -0.04)
-            exact = _reveal(z[slab], u[slab], out[slab], edge)
-            edge = edge if exact is None else exact
-            if exact is not None:
-                seen.append(exact)
-        heads.append(edge)
-    if seen and max(heads) - max(seen) > 0.018:
-        return float(max(seen))  # the other one is not the frame but what is left of a leaf in front of it
-    return float(max(heads)) if heads else None
+            exact[k] = _reveal(z[slab], u[slab], out[slab], heads[k])
+            if exact[k] is not None:
+                heads[k] = exact[k]
+    for k, other in enumerate(exact[::-1] if len(sides) == 2 else []):
+        if heads[k] is not None and exact[k] is None and other is not None and heads[k] - other > 0.018:
+            heads[k] = None  # not the frame, but the gap above a leaf that hides it
+    return heads
 
 
 def trim_of(p, side, low, high, head):
