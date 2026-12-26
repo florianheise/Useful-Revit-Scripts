@@ -1,2 +1,2 @@
 title: Create
-tooltip: Creates Revit floors and walls from the latest detection. One undo removes them all.
+tooltip: Creates Revit floors, walls and roofs from the latest detection. One undo removes them all.

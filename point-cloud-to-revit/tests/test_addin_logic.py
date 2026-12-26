@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from pc2rvt_addin.plan import clean_loop, fraction_inside, nearest
+from pc2rvt_addin.plan import clean_loop, fraction_inside, nearest, slope_edge
 from pc2rvt_addin.tiles import make_tiles, read_tile
 
 
@@ -44,3 +44,21 @@ def test_clean_loop():
 
 def test_fraction_inside():
     assert fraction_inside([(0, 0, 0), (5, 0, 0)], (-1, -1, -1), (1, 1, 1), 0) == 0.5
+
+
+def test_slope_edge_is_the_lowest_level_side():
+    # An L-shaped plane falling towards -Y, with eaves at two heights.
+    outline = [(0, 0, 3), (4, 0, 3), (4, 2, 4), (8, 2, 4), (8, 6, 6), (0, 6, 6)]
+    points, side, z = slope_edge(outline, (0, -1))
+    assert points == outline and side == 0 and z == 3
+    points, side, z = slope_edge(outline[::-1], (0, -1))
+    assert points[side][2] == points[side + 1][2] == z == 3
+
+
+def test_slope_edge_is_made_at_a_pointed_corner():
+    outline = [(0, 0, 3), (4, 4, 5), (-4, 4, 5)]
+    points, side, z = slope_edge(outline, (0, -1))
+    a, b = points[side], points[side + 1]
+    assert len(points) == 4
+    assert a[1] == pytest.approx(0.1) and b[1] == pytest.approx(0.1)
+    assert z == pytest.approx(3.05)

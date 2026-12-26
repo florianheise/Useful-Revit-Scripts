@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Find floors and walls in a point cloud and show a preview."""
+"""Find floors, walls and roofs in a point cloud and show a preview."""
 import os
 
 from pyrevit import DB, forms, revit, script
 
+from pc2rvt_addin import FEET
 from pc2rvt_addin import cloud as reader
 from pc2rvt_addin import jobs
 
@@ -44,6 +45,28 @@ if not cropped and not forms.alert(
 ):
     script.exit()
 
+levels = None
+bottom, top = reader.height_range(low, high, frame)
+in_region = dict(
+    ("{} ({:.3f} m)".format(level.Name, level.ProjectElevation * FEET), level.ProjectElevation * FEET)
+    for level in DB.FilteredElementCollector(doc).OfClass(DB.Level)
+    if bottom - 0.4 / FEET <= level.ProjectElevation < top - 1.8 / FEET
+)
+if in_region:
+    AUTOMATIC, FROM_MODEL = "Find the floor levels in the scan", "Use levels from this model"
+    way = forms.CommandSwitchWindow.show([AUTOMATIC, FROM_MODEL], message="Which levels should be used?")
+    if not way:
+        script.exit()
+    if way == FROM_MODEL:
+        names = forms.SelectFromList.show(
+            sorted(in_region, key=lambda name: in_region[name]),
+            title="Levels to find floors and walls on",
+            multiselect=True,
+        )
+        if not names:
+            script.exit()
+        levels = [in_region[name] for name in names]
+
 answer = forms.ask_for_string(
     default="200",
     prompt="Thickness in mm for walls scanned from one side only, such as external walls:",
@@ -75,10 +98,11 @@ try:
         {
             "document": doc.PathName or doc.Title,
             "transform": transform,
+            "levels": levels,
             "settings": {"default_wall_thickness": thickness},
         },
     )
-    output.print_md("Read **{:,}** points. Finding floors and walls.".format(count))
+    output.print_md("Read **{:,}** points. Finding floors, walls and roofs.".format(count))
     print(jobs.run_engine(folder))
 except (ValueError, RuntimeError) as error:
     forms.alert(str(error), exitscript=True)

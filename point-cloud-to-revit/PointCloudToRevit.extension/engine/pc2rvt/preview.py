@@ -43,7 +43,15 @@ def _png(gray):
 def _plan(points, storey):
     low_z = storey["elevation"] + 0.1
     high_z = storey["elevation"] + storey["height"] - 0.1
-    band = points[(points[:, 2] > low_z) & (points[:, 2] < high_z), :2]
+    return _drawing(
+        points[(points[:, 2] > low_z) & (points[:, 2] < high_z), :2],
+        storey["floors"],
+        storey["walls"],
+        [],
+    )
+
+
+def _drawing(band, floors, walls, roofs):
     if not len(band):
         return ""
     low, high = band.min(axis=0) - 0.5, band.max(axis=0) + 0.5
@@ -63,13 +71,13 @@ def _plan(points, storey):
         '<svg viewBox="0 0 %.3f %.3f"><image width="%.3f" height="%.3f" href="data:image/png;base64,%s"/>'
         % (size[0], size[1], shape[0] * pixel, shape[1] * pixel, base64.b64encode(_png(image)).decode())
     ]
-    for loops in storey["floors"]:
+    for loops in floors:
         path = " ".join("M" + " L".join(xy(p) for p in loop) + " Z" for loop in loops)
         parts.append(
             '<path d="%s" fill="#2f6fd0" fill-opacity=".08" fill-rule="evenodd" stroke="#2f6fd0" stroke-width=".04"/>'
             % path
         )
-    for number, wall in enumerate(storey["walls"], 1):
+    for number, wall in enumerate(walls, 1):
         a, b = np.array(wall["start"]), np.array(wall["end"])
         d = (b - a) / max(np.hypot(*(b - a)), 1e-9)
         n = np.array([-d[1], d[0]]) * wall["thickness"] / 2
@@ -91,7 +99,42 @@ def _plan(points, storey):
                 html.escape(label),
             )
         )
+    for number, roof in enumerate(roofs, 1):
+        outline = np.array(roof["outline"])
+        middle = xy(outline.mean(axis=0)).split(",")
+        parts.append(
+            '<polygon points="%s" fill="#FC7D13" fill-opacity=".25" stroke="#b85200" stroke-width=".05"/>'
+            '<text x="%s" y="%s" font-size=".45" text-anchor="middle">%d</text>'
+            % (" ".join(xy(p) for p in outline), middle[0], middle[1], number)
+        )
+        if roof["downhill"]:
+            tip = outline.mean(axis=0)[:2] + np.array(roof["downhill"]) * 1.2
+            start = outline.mean(axis=0)[:2] + np.array(roof["downhill"]) * 0.3
+            (x0, y0), (x1, y1) = (xy(p).split(",") for p in (start, tip))
+            parts.append(
+                '<line x1="%s" y1="%s" x2="%s" y2="%s" stroke="#b85200" stroke-width=".06"/>'
+                '<circle cx="%s" cy="%s" r=".12" fill="#b85200"/>' % (x0, y0, x1, y1, x1, y1)
+            )
     return "".join(parts) + "</svg>"
+
+
+def _roof_section(points, roofs):
+    rows = "".join(
+        "<tr><td>%d<td>%.1f&deg;<td>%.3f m<td>%s<td>%s"
+        % (
+            number,
+            np.degrees(np.arctan(roof["slope"])),
+            min(p[2] for p in roof["outline"]),
+            "above" if roof["scanned_face"] == "top" else "below",
+            "%.0f mm" % (roof["thickness"] * 1000) if roof["thickness"] else "not measured",
+        )
+        for number, roof in enumerate(roofs, 1)
+    )
+    return (
+        "<h2>Roofs</h2><p>Each line runs downhill to its dot.</p>%s<table><tr><th>Roof<th>Slope"
+        "<th>Lowest point<th>Scanned from<th>Thickness%s</table>"
+        % (_drawing(points[:, :2], [], [], roofs), rows)
+    )
 
 
 def write_preview(path, points, result):
@@ -111,5 +154,7 @@ def write_preview(path, points, result):
                 len(storey["floors"]),
             )
         )
+    if result["roofs"]:
+        body.append(_roof_section(points, result["roofs"]))
     with open(path, "w", encoding="utf-8") as f:
         f.write(PAGE % "\n".join(body))

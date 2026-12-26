@@ -1,2 +1,2 @@
 title: Detect
-tooltip: Reads a linked point cloud, finds floors and straight walls, and opens a preview. Does not change the model.
+tooltip: Reads a linked point cloud, finds floors, straight walls and roofs, and opens a preview. Does not change the model.

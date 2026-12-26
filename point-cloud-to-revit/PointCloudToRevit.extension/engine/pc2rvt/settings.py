@@ -16,6 +16,7 @@ class Settings:
     min_slab_thickness: float = 0.08
     max_slab_thickness: float = 0.80
     floor_cell: float = 0.05
+    level_tolerance: float = 0.40  # how far a scanned floor may be from a chosen level
     min_floor_opening: float = 1.5  # smaller holes are treated as furniture shadows
 
     # Walls
@@ -25,6 +26,11 @@ class Settings:
     min_wall_length: float = 0.50
     min_vertical_coverage: float = 0.50
     max_opening_width: float = 4.0
+
+    # Roofs
+    roof_cell: float = 0.10
+    min_roof_area: float = 6.0
+    max_roof_angle: float = 70.0
 
     @classmethod
     def from_dict(cls, values):

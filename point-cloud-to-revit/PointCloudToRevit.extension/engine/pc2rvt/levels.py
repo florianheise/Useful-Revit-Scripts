@@ -22,6 +22,11 @@ class Storey:
     ceiling_found: bool
     slab_thickness: float | None  # None when the underside was not scanned
     seen: np.ndarray = field(repr=False)  # cells where floor or ceiling was scanned
+    elevation: float | None = None  # where to build it, if not at the scanned floor
+
+    def __post_init__(self):
+        if self.elevation is None:
+            self.elevation = self.floor.z
 
 
 def _solid_mask(xy, grid, settings):
@@ -82,7 +87,8 @@ def find_storeys(points, surfaces, grid, settings):
         room_below = (below[cells] >= settings.min_storey_height) & (
             below[cells] <= settings.max_storey_height
         )
-        ceiling_found = room_above.mean() > 0.3
+        # Well below half, because a floor can run on level with the ground outside.
+        ceiling_found = room_above.mean() > 0.15
         if ceiling_found:
             ceiling_z = surface.z + float(np.median(above[cells][room_above]))
         else:
@@ -115,6 +121,46 @@ def find_storeys(points, surfaces, grid, settings):
     return storeys
 
 
+def keep_real_storeys(storeys, settings):
+    """Drop ground, decks and low roofs that were taken for a storey.
+
+    They have no ceiling, and lie within a storey height of a floor that does.
+    Left in, they repeat the walls of the real storey.
+    """
+    roofed = [s for s in storeys if s.ceiling_found]
+    return [
+        s
+        for s in storeys
+        if s.ceiling_found
+        or all(abs(s.floor.z - r.floor.z) >= settings.min_storey_height for r in roofed)
+    ]
+
+
+def storeys_at_levels(levels, storeys, points, grid, settings):
+    """One storey at each given elevation, whatever else was found."""
+    result = []
+    levels = sorted(levels)
+    for k, level in enumerate(levels):
+        near = [s for s in storeys if abs(s.floor.z - level) <= settings.level_tolerance]
+        if near:
+            best = max(near, key=lambda s: (s.ceiling_found, s.floor.area))
+            result.append(replace(best, elevation=level))
+            continue
+        # The scan shows no floor here. Walls can still be found above the level.
+        above = levels[k + 1] - 0.2 if k + 1 < len(levels) else level + 2.7
+        band = points[(points[:, 2] > level + 0.1) & (points[:, 2] < above)]
+        if not len(band):
+            continue
+        top = min(above, float(np.percentile(band[:, 2], 99)) + 0.1)
+        if top - level < settings.min_storey_height:
+            continue
+        nothing = np.zeros(grid.shape, bool)
+        result.append(
+            Storey(Surface(level, 0.0, nothing), top, False, None, grid.mask(band[:, :2]))
+        )
+    return result
+
+
 def trace_floor(points, storey, walls, axis, settings):
     """Floor boundaries: a list of [outer, hole, hole, ...] per separate area."""
     # Work square to the building, so that straight edges stay straight in the raster.
@@ -122,6 +168,8 @@ def trace_floor(points, storey, walls, axis, settings):
     turn = np.array([[c, s], [-s, c]])
     walls = [replace(w, start=turn @ w.start, end=turn @ w.end) for w in walls]
     xy = points[np.abs(points[:, 2] - storey.floor.z) < 0.03, :2] @ turn.T
+    if storey.floor.area == 0 or not len(xy):
+        return []
     grid = Grid(xy.min(axis=0), xy.max(axis=0), settings.floor_cell)
 
     # Join rooms under the walls, then close door-sized and furniture gaps.

@@ -134,6 +134,17 @@ def polygon_area(loop):
     return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
 
 
+def inside(loop, xy):
+    """Which points lie inside a closed loop."""
+    x, y = np.asarray(xy, float).T
+    result = np.zeros(len(x), bool)
+    for (x0, y0), (x1, y1) in zip(loop, np.roll(loop, -1, axis=0)):
+        crosses = (y0 > y) != (y1 > y)
+        if crosses.any():
+            result ^= crosses & (x < (x1 - x0) * (y - y0) / (y1 - y0 if y1 != y0 else 1) + x0)
+    return result
+
+
 def is_simple(loop):
     """True when no two edges of the closed loop cross or touch out of turn."""
     p = np.asarray(loop, float)
@@ -155,12 +166,13 @@ def is_simple(loop):
     return True
 
 
-def square_up(loop, axis, snap_lines=(), angle_tolerance=np.radians(12), snap=0.15):
+def square_up(loop, axis, snap_lines=(), angle_tolerance=np.radians(12), snap=0.15,
+              snap_angle=np.radians(3)):
     """Straighten a traced outline.
 
     Edges close to the building axes are aligned to them, and moved onto a
-    parallel wall face within `snap`. Corners are recomputed from the edges.
-    snap_lines holds (angle, normal, offset) for each wall face.
+    line in snap_lines that is within `snap` and nearly parallel. Corners are recomputed from the edges.
+    snap_lines holds (angle, normal, offset) for each line, such as a wall face.
     If the result would cross itself, it tries without the wall faces, then gives
     up and returns the traced outline.
     """
@@ -176,15 +188,19 @@ def square_up(loop, axis, snap_lines=(), angle_tolerance=np.radians(12), snap=0.
                 angle = candidate % np.pi
         normal = np.array([-np.sin(angle), np.cos(angle)])
         offset = float(normal @ (a + b) / 2)
-        best = snap
+        best, middle = snap, (a + b) / 2
         for line_angle, line_normal, line_offset in snap_lines:
-            if angle_between(angle, line_angle) > np.radians(3):
+            if angle_between(angle, line_angle) > snap_angle:
                 continue
             # Compare at the middle of this edge.
-            gap = float(line_normal @ (a + b) / 2 - line_offset)
+            gap = float(line_normal @ middle - line_offset)
             if abs(gap) < best:
                 best = abs(gap)
-                offset = float(normal @ ((a + b) / 2 - gap * line_normal))
+                snapped = line_angle, middle - gap * line_normal
+        if best < snap:
+            angle = snapped[0]
+            normal = np.array([-np.sin(angle), np.cos(angle)])
+            offset = float(normal @ snapped[1])
         lines.append((angle, normal, offset, np.hypot(*(b - a)), a))
 
     # Join neighbouring edges that now lie on the same line.
@@ -218,7 +234,7 @@ def square_up(loop, axis, snap_lines=(), angle_tolerance=np.radians(12), snap=0.
         if before * after > 0 and abs(after - before) < 0.15 * abs(before) + 0.5:
             return corners
     if snap_lines:
-        return square_up(loop, axis, (), angle_tolerance, snap)
+        return square_up(loop, axis, (), angle_tolerance, snap, snap_angle)
     return loop
 
 

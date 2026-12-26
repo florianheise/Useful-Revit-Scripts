@@ -32,3 +32,44 @@ def fraction_inside(points, low, high, slack):
         1 for p in points if all(low[k] - slack <= p[k] <= high[k] + slack for k in range(3))
     )
     return inside / len(points)
+
+
+def slope_edge(outline, downhill, shortest=0.3, cut=0.1):
+    """Footprint of a pitched roof and the level side that sets its slope.
+
+    outline is [(x, y, z)] in metres. Returns (points, index, z), where side index
+    runs from points[index] to the next point and lies at height z. Without a level
+    side at its foot, the lowest corner is cut off a little to make one.
+    """
+    points = [tuple(p) for p in outline]
+    n = len(points)
+
+    def drop(p):
+        return p[0] * downhill[0] + p[1] * downhill[1]
+
+    turning = sum(
+        points[i - 1][0] * points[i][1] - points[i][0] * points[i - 1][1] for i in range(n)
+    )  # positive when the outline runs anticlockwise
+    best = None
+    for i in range(n):
+        a, b = points[i], points[(i + 1) % n]
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        level = length >= shortest and abs(drop(b) - drop(a)) <= 0.02 * length
+        # Revit slopes the roof up from this side, so the roof must lie uphill of it.
+        outward = turning * ((b[1] - a[1]) * downhill[0] - (b[0] - a[0]) * downhill[1])
+        if level and outward > 0:
+            if best is None or drop(a) + drop(b) > best[0]:
+                best = (drop(a) + drop(b), i)
+    if best is not None:
+        i = best[1]
+        return points, i, (points[i][2] + points[(i + 1) % n][2]) / 2
+
+    k = max(range(n), key=lambda i: drop(points[i]))
+    corner = points[k]
+
+    def towards(other):
+        part = min(0.5, cut / (drop(corner) - drop(other)))
+        return tuple(corner[m] + part * (other[m] - corner[m]) for m in range(3))
+
+    a, b = towards(points[k - 1]), towards(points[(k + 1) % n])
+    return points[:k] + [a, b] + points[k + 1 :], k, (a[2] + b[2]) / 2

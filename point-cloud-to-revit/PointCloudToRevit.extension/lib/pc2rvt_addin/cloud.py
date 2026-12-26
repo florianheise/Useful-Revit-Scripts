@@ -29,6 +29,17 @@ def region_of(view, cloud):
     return (low.X, low.Y, low.Z), (high.X, high.Y, high.Z), box.Transform, cropped
 
 
+def height_range(low, high, frame):
+    """Lowest and highest point of the region, in feet."""
+    heights = [
+        frame.OfPoint(DB.XYZ(x, y, z)).Z
+        for x in (low[0], high[0])
+        for y in (low[1], high[1])
+        for z in (low[2], high[2])
+    ]
+    return min(heights), max(heights)
+
+
 def _filter(low, high, frame):
     """Box filter in model coordinates. Plane normals point into the box."""
     planes = List[DB.Plane]()

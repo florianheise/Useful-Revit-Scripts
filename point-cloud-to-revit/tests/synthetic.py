@@ -96,3 +96,65 @@ def _box(rng, origin, size, density):
 def rotate(points, degrees, shift=(0, 0, 0)):
     c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
     return points @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]).T + np.asarray(shift, float)
+
+
+def polygon(rng, corners, density):
+    """Points on a flat convex polygon."""
+    corners = np.array(corners, float)
+    parts = []
+    for b, c in zip(corners[1:-1], corners[2:]):
+        a = corners[0]
+        area = np.linalg.norm(np.cross(b - a, c - a)) / 2
+        s = rng.random((rng.poisson(area * density), 2))
+        over = s.sum(axis=1) > 1
+        s[over] = 1 - s[over]
+        parts.append(a + s[:, :1] * (b - a) + s[:, 1:] * (c - a))
+    return np.vstack(parts)
+
+
+PITCH = 0.5
+RIDGE_Y = 4.0
+EAVES = 0.5
+
+
+def gable_roof(rng, eaves_z, density=2500):
+    """Two slopes with a ridge along X. eaves_z is the height at the overhang's edge."""
+    top = eaves_z + (RIDGE_Y + EAVES) * PITCH
+    x0, x1, y0, y1 = -EAVES, 12 + EAVES, -EAVES, 8 + EAVES
+    return np.vstack(
+        [
+            polygon(rng, [(x0, y0, eaves_z), (x1, y0, eaves_z), (x1, 4, top), (x0, 4, top)], density),
+            polygon(rng, [(x0, y1, eaves_z), (x1, y1, eaves_z), (x1, 4, top), (x0, 4, top)], density),
+        ]
+    )
+
+
+def hip_roof(rng, eaves_z, density=2500):
+    top = eaves_z + (RIDGE_Y + EAVES) * PITCH
+    a, b, c, d = [(x, y, eaves_z) for x, y in ((-0.5, -0.5), (12.5, -0.5), (12.5, 8.5), (-0.5, 8.5))]
+    west, east = (4, 4, top), (8, 4, top)
+    return np.vstack(
+        [polygon(rng, p, density) for p in ((a, b, east, west), (c, d, west, east), (b, c, east), (d, a, west))]
+    )
+
+
+def level_area(rng, x0, y0, x1, y1, z, density=2500):
+    return polygon(rng, [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], density)
+
+
+def raked_room(rng, knee=2.4, density=4000, noise=0.004):
+    """One room 12 x 8 m, seen from inside, whose ceiling follows a gable roof."""
+    top = knee + 4 * PITCH
+    parts = [
+        level_area(rng, 0, 0, 12, 8, 0, density),
+        polygon(rng, [(0, 0, knee), (12, 0, knee), (12, 4, top), (0, 4, top)], density),
+        polygon(rng, [(0, 8, knee), (12, 8, knee), (12, 4, top), (0, 4, top)], density),
+    ]
+    for y in (0, 8):
+        parts.append(polygon(rng, [(0, y, 0), (12, y, 0), (12, y, knee), (0, y, knee)], density))
+    for x in (0, 12):
+        parts.append(
+            polygon(rng, [(x, 0, 0), (x, 8, 0), (x, 8, knee), (x, 4, top), (x, 0, knee)], density)
+        )
+    points = np.vstack(parts)
+    return points + rng.normal(0, noise, points.shape)

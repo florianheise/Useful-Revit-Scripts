@@ -68,11 +68,21 @@ class Face:
 class Evidence:
     """Plan cells of one storey, with how much of the wall height each covers."""
 
-    def __init__(self, points, storey, floor_grid, settings):
+    def __init__(self, points, storey, floor_grid, settings, roofs=()):
         low, high = storey.floor.z + 0.10, storey.ceiling_z - 0.10
         near = ndimage.binary_dilation(storey.seen, iterations=int(0.8 / floor_grid.cell))
         band = points[(points[:, 2] > low) & (points[:, 2] < high)]
         band = band[floor_grid.sample(near, band[:, :2])]
+        # Under a pitched roof the wall height varies from place to place.
+        top = np.full(len(band), high)
+        for roof in roofs:
+            limit = roof.underside(band) - 0.15
+            # A roof lower than this belongs to the storey below.
+            under = (limit > low + 0.4) & (limit < top)
+            under[under] = roof.covers(band[under, :2])
+            top[under] = limit[under]
+        keep = band[:, 2] < top
+        band, top = band[keep], top[keep]
         self.empty = len(band) == 0
         if self.empty:
             return
@@ -81,7 +91,7 @@ class Evidence:
         ij = self.grid.index(band[:, :2])
         step = max(0.10, 4 * settings.spacing)
         layers = max(2, int((high - low) / step))
-        layer = np.minimum(((band[:, 2] - low) / (high - low) * layers).astype(int), layers - 1)
+        layer = np.minimum(((band[:, 2] - low) / (top - low) * layers).astype(int), layers - 1)
 
         flat = ij[:, 0] * self.grid.shape[1] + ij[:, 1]
         cells, inverse, counts = np.unique(flat, return_inverse=True, return_counts=True)
@@ -403,28 +413,57 @@ def merge_walls(walls):
 
 
 def drop_overlaps(walls):
-    """Remove short one-sided pieces lying inside a longer wall.
+    """Remove short pieces lying inside a longer wall.
 
     Door leaves, reveals and pinboards sit just off the wall face and would
     otherwise become a second wall on top of the first.
     """
     kept = []
-    for wall in sorted(walls, key=lambda w: -w.length):
-        middle = (wall.start + wall.end) / 2
-        inside = False
-        for other in kept:
-            offset = np.array([wall.start, wall.end, middle]) - other.start
-            along = np.sort(offset[:2] @ other.direction)
-            shared = min(along[1], other.length) - max(along[0], 0.0)
-            if (
-                abs(wall.direction @ other.normal) < np.sin(np.radians(5))
-                and shared > 0.7 * wall.length
-                and abs(offset[2] @ other.normal) < 0.45 * (wall.thickness + other.thickness)
-            ):
-                inside = True
-        if wall.two_sided or not inside:
+    for wall in sorted(walls, key=lambda w: -w.length * (1.3 if w.two_sided else 1)):
+        if not any(
+            covers(other, wall, 0.45 * (wall.thickness + other.thickness)) for other in kept
+        ):
             kept.append(wall)
     return kept
+
+
+def covers(other, wall, reach):
+    """True if `wall` runs along `other`, within reach, for most of its length."""
+    offset = np.array([wall.start, wall.end]) - other.start
+    along = np.sort(offset @ other.direction)
+    shared = min(along[1], other.length) - max(along[0], 0.0)
+    return (
+        abs(wall.direction @ other.normal) < np.sin(np.radians(5))
+        and shared > 0.7 * wall.length
+        and abs((offset @ other.normal).mean()) < reach
+    )
+
+
+def drop_repeats(storeys, walls_of):
+    """Remove walls found again in another storey that overlaps it in height.
+
+    Split levels share walls. The longer copy stays.
+    """
+    everything = [(s, w) for s, walls in zip(storeys, walls_of) for w in walls]
+    everything.sort(key=lambda item: -item[1].length * (1.3 if item[1].two_sided else 1))
+    kept = []
+    for storey, wall in everything:
+        repeated = False
+        for other_storey, other in kept:
+            if other_storey is storey:
+                continue
+            shared = min(storey.ceiling_z, other_storey.ceiling_z) - max(
+                storey.floor.z, other_storey.floor.z
+            )
+            height = min(
+                storey.ceiling_z - storey.floor.z, other_storey.ceiling_z - other_storey.floor.z
+            )
+            if shared > 0.5 * height and covers(other, wall, 0.15):
+                repeated = True
+                break
+        if not repeated:
+            kept.append((storey, wall))
+    return [[w for s, w in kept if s is storey] for storey in storeys]
 
 
 def main_axis(walls):
@@ -503,8 +542,8 @@ def score(walls, evidence):
         wall.confidence = round(certainty * size * min(1.0, 0.3 + 0.9 * wall.coverage), 2)
 
 
-def find_walls(points, storey, floor_grid, settings):
-    evidence = Evidence(points, storey, floor_grid, settings)
+def find_walls(points, storey, floor_grid, settings, roofs=()):
+    evidence = Evidence(points, storey, floor_grid, settings, roofs)
     if evidence.empty:
         return []
     faces = find_faces(evidence, storey, floor_grid, settings)

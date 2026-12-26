@@ -1,6 +1,7 @@
 """Reads and writes the job folder shared with the Revit add-on.
 
-job.json     written by the add-on: {"transform": 3 rows of 4, "settings": {}}.
+job.json     written by the add-on: {"transform": 3 rows of 4, "settings": {},
+             "levels": [elevations in metres] or null}.
              The transform takes raw cloud coordinates to metres in Revit's
              internal coordinate system.
 points.f32   raw little-endian float32 X, Y, Z triples in cloud coordinates
@@ -28,7 +29,7 @@ def run_job(folder, log=print):
     points = raw.reshape(-1, 3) @ matrix[:, :3].T + matrix[:, 3]
     log("%d points read" % len(points))
 
-    result = detect(points, Settings.from_dict(job.get("settings", {})), log)
+    result = detect(points, Settings.from_dict(job.get("settings", {})), log, job.get("levels"))
     write_preview(os.path.join(folder, "preview.html"), points, result)
     # Written last and moved into place, so a result file is always complete.
     target = os.path.join(folder, "result.json")
