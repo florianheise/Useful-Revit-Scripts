@@ -13,7 +13,8 @@ from pc2rvt_addin import FEET
 from pc2rvt_addin.plan import fraction_inside
 from pc2rvt_addin.tiles import make_tiles, read_tile
 
-LIMIT = 1000000  # the most GetPoints accepts
+# Revit 2027 rejects 1,000,000 although its documentation allows it, so stay well below.
+LIMIT = 500000
 TILE = 5.0 / FEET
 SMALLEST_TILE = 0.25 / FEET
 

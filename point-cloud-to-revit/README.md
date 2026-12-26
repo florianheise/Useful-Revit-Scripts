@@ -2,7 +2,7 @@
 
 A pyRevit extension that turns a linked ReCap point cloud into native Revit floors and straight walls. It is a prototype for Revit 2027 and building scans.
 
-**Not yet run inside Revit.** See [What has been tested](#what-has-been-tested).
+**Not yet run all the way through inside Revit.** See [What has been tested](#what-has-been-tested).
 
 ## Install
 
@@ -41,7 +41,7 @@ It gives a first draft to check, not a finished model.
 | `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements |
 | `PointCloudToRevit.extension/engine` | Its own Python | Finds floors and walls, draws the preview |
 
-Revit returns at most 1,000,000 points per request, and an arbitrary subset if more would match. Any tile that comes back full is halved and read again, so no points are silently lost.
+Revit limits how many points it returns per request, and returns an arbitrary subset if more would match. The add-on asks for 500,000 at a time. Any tile that comes back full is halved and read again, so no points are silently lost.
 
 The two parts exchange files in `%LOCALAPPDATA%\PointCloudToRevit\jobs`. The points are deleted after each run and the results are kept.
 
@@ -52,6 +52,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Detection:** made-up two-storey buildings with noise, furniture, doors, windows and a stair void. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
-- **Not tested:** anything inside Revit itself, including the buttons and dialogs, reading speed, and how Revit joins the new walls.
+- **In Revit 2027:** Detect loads and starts reading. Its first run stopped because Revit rejected the size of the point request, which has been changed since.
+- **Not tested:** the rest of Detect, Create, reading speed, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.

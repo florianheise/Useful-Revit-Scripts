@@ -1,7 +1,7 @@
 """Splits a region into boxes small enough for Revit's point limit.
 
-PointCloudInstance.GetPoints returns at most 1,000,000 points, and an arbitrary
-subset when more would qualify. So a box that comes back full is halved and read
+PointCloudInstance.GetPoints returns no more points than asked for, and an
+arbitrary subset when more would qualify. So a box that comes back full is halved and read
 again. Nothing here depends on Revit.
 """
 from __future__ import division
