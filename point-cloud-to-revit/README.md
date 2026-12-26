@@ -27,6 +27,23 @@ Create makes the wall types itself, in steps of 10 mm. They are named after thei
 
 Each new element's Comments parameter records the measured thickness and, for walls, the confidence.
 
+### Trees
+
+1. For part of a large scan, open a 3D view and set a section box. Include the ground around the trees.
+2. Click **Find trees**. It lists each tree with its height, crown width, trunk diameter at 1.4 m and confidence. Low-confidence ones start unticked. This button needs no Python.
+3. Place the ticked trees and check them against the scan. Running it again adds only trees that are not in the model yet. One undo removes a batch.
+4. Click **Send to TreeID**, then **Send directly**. The first time, it asks for the address of your TreeID app, and for its access code if it has one. Open the site from the message that follows. To move it to your phone, scan the code under **Open on another device**.
+5. Identify the trees in TreeID. Open each one from the list or the map, so that the name goes to that tree. Changes are sent as you make them, or when the phone next has signal.
+6. Click **Update from TreeID**. Each tree gets its common name, scientific name, plant family, origin, how it was identified, whether a specialist verified it, and notes. They are under Identity Data, and work in schedules and tags. One undo takes them out again.
+
+Trees are matched by a hidden id, so moving or renumbering them is safe. Trees deleted in TreeID are listed but stay in the model. Sending again adds new trees, but does not change the position or size of ones already sent.
+
+**What is shared:** the trees' positions, sizes, names and notes, and the project's name and address, are stored on your TreeID server. Photos and the scan are not. Anyone with the site's link can see and change the trees, and the link is saved in the model. **Stop sharing** in TreeID deletes the server's copy. To keep everything off the internet, choose **Save as a file** instead, which cannot bring names back.
+
+Trees are solids in the Planting category, marked T1, T2 and so on, with their sizes in Comments. **Find trees** does not use the results of Detect, and Create does not touch the trees.
+
+Map positions are exact when the shared coordinates are MGA (GDA94 or GDA2020). Otherwise they are measured from the survey point, taken to be at the project address.
+
 ## Correct the plan
 
 **Mark up** opens the plan in your browser, over a picture of the scan. Use a mouse, a pen or a finger. It saves as you go, and **Undo** takes any step back. The original result is kept.
@@ -84,6 +101,7 @@ It gives a first draft to check, not a finished model.
 - Floors are flat. Voids of 1.5 m² or more are kept on upper storeys. The lowest storey is filled in, so an opening to a cellar is not cut.
 - Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
+- **Trees:** ones that stand apart with a visible trunk come out best. Packed trees, hedges and shrubs are often split or joined. On a public street scan that was not used for tuning, it found 64% of the labelled trees, and 88% of what it listed was a plant. Trunk diameters need dense points and have not been compared with a tape. See [`trees/README.md`](trees/README.md).
 
 ## How it works
 
@@ -91,6 +109,7 @@ It gives a first draft to check, not a finished model.
 | --- | --- | --- |
 | `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements |
 | `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns, ceilings and roofs, draws the preview, runs the mark-up page |
+| `PointCloudToRevit.extension/bin` | Revit | Finds, places and exports trees. Compiled from the C# in [`trees`](trees/README.md) for Revit 2027 |
 
 Revit limits how many points it returns per request, and returns an arbitrary subset if more would match. The add-on asks for 500,000 at a time. Any tile that comes back full is halved and read again, so no points are silently lost.
 
@@ -103,8 +122,9 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Detection:** made-up two-storey buildings with noise, furniture, doors, windows, a stair void, a garden, a sunken garage, rooms with different floor and ceiling heights, and gable, hipped, flat and raked roofs. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density. In a building with four windows, three doors, two columns, a cupboard and a picture, it found exactly the openings and columns that are there, within 30 mm. Ceilings came out within 10 mm in height, including a bulkhead and a stair void. A hip roof of which less than half was scanned, and a gable roof scanned from one side, were completed with every corner within 120 mm.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
+- **Trees:** both buttons and their windows ran under Wine, from IronPython 3.4, with a stand-in for Revit and a made-up site under a turned and shifted scan. All three trees were found, measured, placed and exported, and none were repeated on a second run. The round trip was run the same way with a TreeID server on the same computer: trees were sent, one was named and one deleted in a simulated phone, and the right tree in the model got the name. On the thinned house scan it listed one tree, with low confidence, where one stands at the edge, and nothing inside the house.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. It is corrected, but the corrected version has not been run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
-- **Not confirmed in Revit:** Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
+- **Not confirmed in Revit:** the tree buttons, Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
 
-To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.
+To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder. For the tree finder, `dotnet test trees/tests`.

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One file, for Revit 2027. The buttons load it from the extension's bin folder. -->
+  <PropertyGroup>
+    <AssemblyName>PointCloudTrees</AssemblyName>
+    <RootNamespace>TreeID</RootNamespace>
+    <Version>0.1.0</Version>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DebugType>embedded</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=trees/src</PathMap>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Reference copies of the Revit API. Revit supplies the real ones, so they are not shipped.
+         This is the first release, because a file built against a later update does not load in an earlier one. -->
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="[2027.0.0]" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="[2027.0.0]" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
