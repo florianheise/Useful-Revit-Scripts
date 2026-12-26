@@ -34,14 +34,17 @@ TOO_FEW = (
 )
 
 
-def measure_door(points):
-    """The measurements of the door in these points, see the module. Raises ValueError without a door."""
+def measure_door(points, frames=None):
+    """The measurements of the door in these points, see the module. Raises ValueError without a door.
+
+    frames gives the directions that the wall can have, if they are known. Otherwise they are found.
+    """
     if len(points) < 2000:
         raise ValueError(TOO_FEW)
     points = thin(points, SPACING)
     floor, floor_seen = floor_of(points)
     best, reason = None, None
-    for frame in in_wall_frames(points, floor):
+    for frame in frames or in_wall_frames(points, floor):
         try:
             door = _measure(frame.local(points, floor), frame)
         except ValueError as error:
@@ -186,7 +189,12 @@ def _in_rebate(sides, heads, pull):
     push = 1 - pull if len(sides) == 2 else 0
     edges, stops = [], 0
     for k, way in ((0, -1), (1, 1)):
-        if here and not here.borrowed[k]:
+        # Narrower than behind the stops, this is not the frame but an open leaf in front of it.
+        leaf = (
+            here and push != pull and sides[push].opening and not here.exact[k]
+            and way * (sides[push].opening[k] - here.opening[k]) > SAME
+        )
+        if here and not here.borrowed[k] and not leaf:
             edges.append(here.opening[k])
         elif sides[push].opening:
             edges.append(sides[push].opening[k] + way * STOP)

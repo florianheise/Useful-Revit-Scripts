@@ -15,10 +15,16 @@ GLASS = DB.BuiltInCategory.OST_DoorsGlassProjection
 
 
 def create_door(app, project, template, door, width, height, name, type_name, folder):
-    """Make the family, save it in folder and load it into the project. Returns report lines.
+    """Make the family, save it in folder and load it into the project. Returns report lines. See make_door."""
+    return make_door(app, project, template, door, width, height, name, type_name, folder)[2]
 
-    width and height are the size of the leaf opening in metres. The side that the door opens to
-    is the exterior side of the family.
+
+def make_door(app, project, template, door, width, height, name, type_name, folder):
+    """Make the family, save it in folder and load it into the project.
+
+    Returns (family, 1 or -1 for its exterior side towards +y or -y, report lines). width and height
+    are the size of the leaf opening in metres. The side that the door opens to is the exterior side
+    of the family.
     """
     family = WallFamily(app, template)
     try:
@@ -37,7 +43,8 @@ def create_door(app, project, template, door, width, height, name, type_name, fo
     except Exception:
         family.close()
         raise
-    return ["Loaded the door family {}, type {}.".format(loaded.Name, type_name), "Saved as {}".format(path)] + report
+    report = ["Loaded the door family {}, type {}.".format(loaded.Name, type_name), "Saved as {}".format(path)] + report
+    return loaded, -family.inward, report
 
 
 def _build(family, door, width, height, type_name):

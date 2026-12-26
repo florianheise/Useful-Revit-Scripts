@@ -1,0 +1,23 @@
+<!--
+title: Doors and windows
+group: Tools
+buttons: Convert.panel/All doors and windows.pushbutton
+-->
+<p>Measures every door and window that Detect found, makes the families, and places them all in the walls.</p>
+<p class="untested">New: this button has not been run in Revit yet. Try it in a copy of your model first.</p>
+<ol class="steps">
+<li>Run <a href="#detect">Detect</a>, and correct the plan with <a href="#mark-up">Mark up</a> if you like.</li>
+<li>Click <a href="#create">Create</a> for the walls. Choose <b>Leave them out</b> for the doors and windows.</li>
+<li>Click <b>Doors and windows</b>. It reads the scan again in fine detail around each opening. This can take several minutes for a large building.</li>
+<li>Check the list that opens in your browser. Untick what is wrong, and correct names, sizes, hinges and sides. The orange lines show how each one will be built. The list saves as you go.</li>
+<li>In Revit, choose <b>Place them in the walls</b>. If you choose <b>Later</b>, click the button again when the list is ready.</li>
+</ol>
+<h2>What to know</h2>
+<ul>
+<li>Doors and windows with the same size and layout share one family.</li>
+<li>Openings that the close look could not confirm are at the end of the list, unticked. Some are cupboards or curtains, others are real.</li>
+<li>A wide opening without a door leaf becomes a plain opening. Sliding doors are not made.</li>
+<li>If something from this add-on is already in the same place, you are asked whether to replace it. Anything else stays.</li>
+<li>If one is missing, draw it with <a href="#mark-up">Mark up</a>, then choose <b>Measure everything again</b>.</li>
+<li>One undo takes out everything that was placed. The families stay in the model.</li>
+</ul>

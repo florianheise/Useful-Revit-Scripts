@@ -15,9 +15,15 @@ SAME = 0.0005
 
 
 def create_window(app, project, template, window, width, height, sill, name, type_name, folder):
-    """Make the family, save it in folder and load it into the project. Returns report lines.
+    """Make the family, save it in folder and load it into the project. Returns report lines. See make_window."""
+    return make_window(app, project, template, window, width, height, sill, name, type_name, folder)[2]
 
-    width, height and sill are the size of the opening and its height above the floor, in metres.
+
+def make_window(app, project, template, window, width, height, sill, name, type_name, folder):
+    """Make the family, save it in folder and load it into the project.
+
+    Returns (family, 1 or -1 for its exterior side towards +y or -y, report lines). width, height and
+    sill are the size of the opening and its height above the floor, in metres.
     """
     family = WallFamily(app, template)
     try:
@@ -36,7 +42,8 @@ def create_window(app, project, template, window, width, height, sill, name, typ
     except Exception:
         family.close()
         raise
-    return ["Loaded the window family {}, type {}.".format(loaded.Name, type_name), "Saved as {}".format(path)] + report
+    report = ["Loaded the window family {}, type {}.".format(loaded.Name, type_name), "Saved as {}".format(path)] + report
+    return loaded, -family.inward, report
 
 
 class _Window(object):

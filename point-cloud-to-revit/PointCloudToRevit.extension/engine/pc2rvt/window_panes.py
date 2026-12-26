@@ -293,7 +293,7 @@ def trim_round(view, low, high):
         if runs and runs[0][0] <= 2 and 2 <= runs[0][1] - runs[0][0] and runs[0][1] < 24:
             size = (runs[0][1] - runs[0][0]) * CELL, float(-np.nanmedian(level[slice(*runs[0])]))
             if k == 1 and way < 0:
-                bottom = bool(found) and abs(size[0] - found[0][0]) < 0.025
+                bottom = bool(found and abs(size[0] - found[0][0]) < 0.025)
             else:
                 found.append(size)
         elif k == 1 and way > 0:

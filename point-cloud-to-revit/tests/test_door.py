@@ -55,6 +55,12 @@ def test_leaf_that_hides_the_wall_next_to_it():
     assert any("hides" in note for note in found["notes"])
 
 
+@pytest.mark.parametrize("angle, hinge", [(80, -1), (75, 1)])
+def test_open_leaf_is_not_taken_for_the_frame(angle, hinge):
+    found = measured(Door(angle=angle, hinge=hinge), (FRONT, BACK))
+    assert found["leaf"] == "open" and found["width"] == pytest.approx(0.82, abs=0.010)
+
+
 def test_glass_and_double_doors():
     glass = measured(Door(glass=(0.12, 0.9, 1.9)), (FRONT, BACK))["glass"]
     assert [glass[k] for k in ("left", "right", "sill", "head")] == pytest.approx([0.12, 0.12, 0.9, 1.9], abs=0.03)
