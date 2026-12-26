@@ -162,7 +162,6 @@ def _filled(face):
 def _rectangles(face, within, other):
     """Candidate openings as (score, first column, end column, first row, end row, closed behind)."""
     n, m = face.shape
-    empty = ~face
     # Points inside the wall within a cell of each grid line, and the step in the face there.
     # upright[i, j] belongs to the line between columns i - 1 and i.
     pad = np.pad(within, 2)
