@@ -7,6 +7,7 @@ job.json     written by the add-on: {"transform": 3 rows of 4, "settings": {},
 points.f32   raw little-endian float32 X, Y, Z triples in cloud coordinates
 result.json  written by the engine, see detect.py
 preview.html plan views to check before creating anything
+scan_50mm.npz a thinned copy of the points in model metres, to look into missed walls
 """
 
 import json
@@ -15,6 +16,7 @@ import os
 import numpy as np
 
 from .detect import detect
+from .geometry import thin
 from .preview import write_preview
 from .settings import Settings
 
@@ -31,6 +33,11 @@ def run_job(folder, log=print):
 
     result = detect(points, Settings.from_dict(job.get("settings", {})), log, job.get("levels"))
     write_preview(os.path.join(folder, "preview.html"), points, result)
+    origin = np.floor(points.min(axis=0))
+    small = thin(points, 0.05) - origin
+    np.savez_compressed(
+        os.path.join(folder, "scan_50mm.npz"), points=small.astype("f4"), origin=origin
+    )
     # Written last and moved into place, so a result file is always complete.
     target = os.path.join(folder, "result.json")
     with open(target + ".tmp", "w", encoding="utf-8") as f:

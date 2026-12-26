@@ -1,8 +1,11 @@
 """The whole detection: points in, a plain dictionary of building elements out."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from .geometry import thin
+from .annexes import find_annexes
 from .levels import (
     find_storeys,
     find_surfaces,
@@ -11,7 +14,7 @@ from .levels import (
     storeys_at_levels,
     trace_floor,
 )
-from .roofs import find_roofs
+from .roofs import find_planes, find_roofs
 from .settings import Settings
 from .walls import drop_repeats, find_walls, main_axis
 
@@ -37,10 +40,29 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
     surfaces = find_surfaces(points, grid, settings)
     candidates = find_storeys(points, surfaces, grid, settings)
     storeys = keep_real_storeys(candidates, settings)
-    roofs = find_roofs(points, storeys, grid, settings)
+    planes = find_planes(points, settings)
+    annexes = find_annexes(points, storeys, grid, settings, planes)
+    roofs = find_roofs(points, storeys, grid, settings, planes)
     if levels:
         chosen = [level - shift[2] for level in levels]
         storeys = storeys_at_levels(chosen, candidates, points, grid, settings)
+        annexes = find_annexes(points, storeys, grid, settings, planes)
+
+    walls_of = [find_walls(points, storey, grid, settings, roofs) for storey in storeys]
+    for annex in annexes:
+        # Ground under a deck or carport looks like a room too, but has no walls of
+        # its own, only those of the house beside it.
+        found = find_walls(points, annex, grid, settings, roofs)
+        trial = drop_repeats(storeys + [annex], [list(map(replace, w)) for w in walls_of + [found]])
+        if sum(w.top is None for w in trial[-1]) >= 2:
+            storeys, walls_of = storeys + [annex], walls_of + [found]
+            log("Found a room with its floor at %.2f m" % (annex.floor.z + shift[2]))
+    if any(s.room is not None for s in storeys):
+        # The flat ceiling of a new room is not a roof after all.
+        roofs = find_roofs(points, storeys, grid, settings, planes)
+    walls_of = drop_repeats(storeys, walls_of)
+    order = sorted(range(len(storeys)), key=lambda k: storeys[k].elevation)
+    storeys, walls_of = [storeys[k] for k in order], [walls_of[k] for k in order]
     log("%d floor level(s) and %d roof plane(s) found" % (len(storeys), len(roofs)))
 
     result = {
@@ -59,11 +81,9 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
             "No floor was found. Check that the region includes a floor of at least "
             "%.0f m2 and the space above it." % settings.min_level_area
         )
-    walls_of = [find_walls(points, storey, grid, settings, roofs) for storey in storeys]
-    walls_of = drop_repeats(storeys, walls_of)
     for number, (storey, walls) in enumerate(zip(storeys, walls_of), 1):
         axis = main_axis(walls)
-        floors = trace_floor(points, storey, walls, axis, settings)
+        floors = trace_floor(points, storey, walls, axis, settings, grid)
         log("Level %d: %d walls, %d floor area(s)" % (number, len(walls), len(floors)))
         if levels and not storey.floor.area:
             result["warnings"].append(
@@ -95,6 +115,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                 "elevation": float(storey.elevation + shift[2]),
                 "height": float(storey.ceiling_z - storey.elevation),
                 "ceiling_found": storey.ceiling_found,
+                "annex": storey.room is not None,
                 "slab_thickness": storey.slab_thickness,
                 "floors": [[(loop + shift[:2]).tolist() for loop in loops] for loops in floors],
                 "walls": [
@@ -105,6 +126,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
                         "thickness_measured": w.two_sided,
                         "coverage": round(w.coverage, 2),
                         "confidence": w.confidence,
+                        "base": float((storey.elevation if w.base is None else w.base) + shift[2]),
                         "height": round(wall_height(w, storey, roofs), 3),
                         "under_roof": under_roof(w, storey, roofs),
                     }
@@ -140,17 +162,22 @@ def _roof_heights(wall, roof):
 
 def under_roof(wall, storey, roofs):
     """Indexes of the roofs that the wall should be attached to."""
+    # Under a flat ceiling, a lower roof alongside is a verandah or deck.
+    if storey.ceiling_found or wall.top is not None:
+        return []
     found = []
     for index, roof in enumerate(roofs):
         z = _roof_heights(wall, roof)
         if len(z) >= 5 and z.min() > storey.floor.z + 0.3:
-            if not storey.ceiling_found or z.min() < storey.ceiling_z - 0.05:
-                found.append(index)
+            found.append(index)
     return found
 
 
 def wall_height(wall, storey, roofs):
     """Up to the ceiling, or to the highest point where it meets a lower roof."""
+    base = storey.elevation if wall.base is None else wall.base
+    if wall.top is not None:
+        return float(wall.top - base)
     tops = [_roof_heights(wall, roofs[k]).max() for k in under_roof(wall, storey, roofs)]
     top = min(storey.ceiling_z, max(tops)) if tops else storey.ceiling_z
-    return float(top - storey.elevation)
+    return float(top - base)

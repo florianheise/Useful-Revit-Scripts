@@ -11,7 +11,7 @@ found = jobs.latest_result(doc.PathName or doc.Title)
 if not found:
     forms.alert("Run Detect on this model first.", exitscript=True)
 folder, result = found
-if "roofs" not in result:
+if any("annex" not in storey for storey in result["storeys"]) or "roofs" not in result:
     forms.alert("The add-on has been updated. Run Detect again first.", exitscript=True)
 if not result["storeys"] and not result["roofs"]:
     forms.alert("The latest detection found nothing, so there is nothing to create.", exitscript=True)

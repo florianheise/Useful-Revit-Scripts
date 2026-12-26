@@ -158,3 +158,34 @@ def raked_room(rng, knee=2.4, density=4000, noise=0.004):
         )
     points = np.vstack(parts)
     return points + rng.normal(0, noise, points.shape)
+
+
+GARAGE_DROP = 0.5
+
+
+def garage(rng, knee=2.9, density=4000):
+    """A 6 x 6 m garage north of the building, under a pitched roof.
+
+    Its floor falls 100 mm towards the door in its north side and carries on
+    outside as a drive. Its south side is the building's north wall.
+    """
+    x0, x1, y0, y1 = 2.0, 8.0, 8 + EXTERNAL / 2, 14.0
+    z, mid = -GARAGE_DROP, 5.0
+    top = knee + 3 * PITCH
+    parts = [
+        polygon(rng, [(x0, y0, z), (x1, y0, z), (x1, 24, z - 0.27), (x0, 24, z - 0.27)], density),
+        polygon(rng, [(x0, y0, knee), (mid, y0, top), (mid, y1, top), (x0, y1, knee)], density),
+        polygon(rng, [(x1, y0, knee), (mid, y0, top), (mid, y1, top), (x1, y1, knee)], density),
+        polygon(rng, [(x0, y0, z), (x1, y0, z), (x1, y0, knee), (mid, y0, top), (x0, y0, knee)], density),
+    ]
+    for inner, outer in ((x0, x0 - INTERNAL), (x1, x1 + INTERNAL)):
+        for x in (inner, outer):
+            parts.append(
+                polygon(rng, [(x, y0, z - 0.1), (x, y1, z - 0.1), (x, y1, knee), (x, y0, knee)], density)
+            )
+    # The door side: piers and a head around a 4.4 m opening.
+    for y in (y1, y1 + INTERNAL):
+        for a, b, low in ((x0, 2.8, z - 0.1), (7.2, x1, z - 0.1), (2.8, 7.2, 2.0)):
+            parts.append(polygon(rng, [(a, y, low), (b, y, low), (b, y, knee), (a, y, knee)], density))
+    points = np.vstack(parts)
+    return points[(points[:, 1] < y1 + 0.2) | (points[:, 2] < 0)]

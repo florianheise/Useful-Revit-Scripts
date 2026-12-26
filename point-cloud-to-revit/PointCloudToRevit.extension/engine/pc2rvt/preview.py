@@ -142,9 +142,10 @@ def write_preview(path, points, result):
     for number, storey in enumerate(result["storeys"], 1):
         slab = storey["slab_thickness"]
         body.append(
-            "<h2>Level %d</h2>%s<table><tr><th>Elevation<td>%.3f m<tr><th>Floor to ceiling<td>%.3f m"
+            "<h2>%s %d</h2>%s<table><tr><th>Elevation<td>%.3f m<tr><th>Floor to ceiling<td>%.3f m"
             "<tr><th>Slab thickness<td>%s<tr><th>Walls<td>%d<tr><th>Floor areas<td>%d</table>"
             % (
+                "Room off the main level," if storey["annex"] else "Level",
                 number,
                 _plan(points, storey),
                 storey["elevation"],

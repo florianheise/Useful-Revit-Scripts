@@ -234,8 +234,8 @@ class _Surroundings:
         return lower.mean() > 0.25 or lower_beside.mean() > 0.25
 
 
-def find_roofs(points, storeys, floor_grid, settings):
-    planes = find_planes(points, settings)
+def find_roofs(points, storeys, floor_grid, settings, planes=None):
+    planes = find_planes(points, settings) if planes is None else planes
     around = _Surroundings(points, settings.roof_cell)
 
     # Two parallel planes a slab apart are the two faces of one roof.

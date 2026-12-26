@@ -107,3 +107,42 @@ def test_chosen_level_without_a_scanned_floor_still_gives_walls():
     assert storey["floors"] == []
     assert len(storey["walls"]) >= len(syn.WALLS)
     assert any("no floor was found" in w for w in result["warnings"])
+
+
+def side_wall(result, x):
+    """The garage wall running north along the given x."""
+    return [
+        (storey, wall)
+        for storey in result["storeys"]
+        for wall in storey["walls"]
+        if abs(wall["start"][0] - x) < 0.05
+        and abs(wall["end"][0] - x) < 0.05
+        and max(wall["start"][1], wall["end"][1]) > 13
+    ]
+
+
+@pytest.mark.parametrize("levels", [None, [0.0, 2.95]])
+def test_sunken_garage(levels):
+    rng = np.random.default_rng(8)
+    points = np.vstack([house_with_garden(), syn.garage(rng)])
+    inside = (points[:, 0] > 1.8) & (points[:, 0] < 8.2) & (points[:, 1] > 8.16) & (points[:, 1] < 24)
+    points = points[~(inside & (np.abs(points[:, 2] + 0.2) < 0.02))]  # no garden in the garage
+    result = detect(points, levels=levels)
+
+    (annex,) = [s for s in result["storeys"] if s["annex"]]
+    assert annex["elevation"] == pytest.approx(-0.53, abs=0.06)
+    assert len(annex["floors"]) == 1
+    area = polygon_area(np.array(annex["floors"][0][0]))
+    assert area == pytest.approx(6.1 * 6.1, rel=0.08)  # not the drive outside
+    for x in (2 - syn.INTERNAL / 2, 8 + syn.INTERNAL / 2):
+        ((_, wall),) = side_wall(result, x)
+        assert wall["base"] == pytest.approx(annex["elevation"], abs=0.01)
+        assert wall["base"] + wall["height"] == pytest.approx(2.9, abs=0.12)
+        assert wall["thickness"] == pytest.approx(syn.INTERNAL, abs=0.01)
+    # Below the house's north wall, a short one closes the gap down to the garage floor.
+    (stub,) = [w for w in annex["walls"] if abs(w["start"][1] + w["end"][1] - 16) < 0.1]
+    assert stub["base"] + stub["height"] == pytest.approx(0, abs=0.02)
+    # The house keeps its own walls, once each.
+    house = [s for s in result["storeys"] if not s["annex"]]
+    assert [len(s["walls"]) for s in house] == [len(syn.WALLS)] * 2
+    assert all(w["height"] == pytest.approx(2.7, abs=0.06) for s in house for w in s["walls"])

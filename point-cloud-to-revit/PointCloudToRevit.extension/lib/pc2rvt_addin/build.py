@@ -147,7 +147,11 @@ def build(doc, result, wall_types, floor_type, roof_type, minimum_confidence, ne
         for number, storey in enumerate(result["storeys"], 1):
             z = storey["elevation"] / FEET
             level = nearest(z, levels, lambda item: item.ProjectElevation)
-            if level is None or (new_levels and abs(level.ProjectElevation - z) > LEVEL_MATCH):
+            if level is None or (
+                new_levels
+                and not storey["annex"]
+                and abs(level.ProjectElevation - z) > LEVEL_MATCH
+            ):
                 level = DB.Level.Create(doc, z)
                 levels.append(level)
                 # Level.Create measures from the elevation base, which can differ.
@@ -184,7 +188,8 @@ def build(doc, result, wall_types, floor_type, roof_type, minimum_confidence, ne
                     continue
                 width = wall["thickness"] / FEET
                 wall_type = nearest(width, wall_types, lambda item: item.Width)
-                a, b = [DB.XYZ(p[0] / FEET, p[1] / FEET, z) for p in (wall["start"], wall["end"])]
+                base = wall["base"] / FEET
+                a, b = [DB.XYZ(p[0] / FEET, p[1] / FEET, base) for p in (wall["start"], wall["end"])]
                 try:
                     created = DB.Wall.Create(
                         doc,
@@ -192,7 +197,7 @@ def build(doc, result, wall_types, floor_type, roof_type, minimum_confidence, ne
                         wall_type.Id,
                         level.Id,
                         wall["height"] / FEET,
-                        offset,
+                        base - level.ProjectElevation,
                         False,
                         False,
                     )

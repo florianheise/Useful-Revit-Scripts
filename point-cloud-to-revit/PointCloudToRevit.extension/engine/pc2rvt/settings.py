@@ -19,6 +19,8 @@ class Settings:
     level_tolerance: float = 0.40  # how far a scanned floor may be from a chosen level
     min_floor_opening: float = 1.5  # smaller holes are treated as furniture shadows
 
+    min_annex_area: float = 8.0  # smallest room looked for off the main level
+
     # Walls
     min_wall_thickness: float = 0.07
     max_wall_thickness: float = 0.60

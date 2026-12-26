@@ -23,6 +23,9 @@ class Storey:
     slab_thickness: float | None  # None when the underside was not scanned
     seen: np.ndarray = field(repr=False)  # cells where floor or ceiling was scanned
     elevation: float | None = None  # where to build it, if not at the scanned floor
+    covered: float = 1.0  # share of the floor with a ceiling above it
+    room: np.ndarray | None = field(default=None, repr=False)  # set for an annex: its extent
+    floor_plane: object = field(default=None, repr=False)  # set for an annex
 
     def __post_init__(self):
         if self.elevation is None:
@@ -117,21 +120,32 @@ def find_storeys(points, surfaces, grid, settings):
         for other in surfaces:
             if abs(other.z - ceiling_z) < 0.05:
                 seen |= other.mask
-        storeys.append(Storey(surface, ceiling_z, bool(ceiling_found), thickness, seen))
+        storeys.append(
+            Storey(
+                surface,
+                ceiling_z,
+                bool(ceiling_found),
+                thickness,
+                seen,
+                covered=float(room_above.mean()),
+            )
+        )
     return storeys
 
 
 def keep_real_storeys(storeys, settings):
     """Drop ground, decks and low roofs that were taken for a storey.
 
-    They have no ceiling, and lie within a storey height of a floor that does.
-    Left in, they repeat the walls of the real storey.
+    Little or nothing is overhead, and they lie within a storey height of a floor
+    that is mostly covered. Left in, they repeat the walls of the real storey. Any
+    rooms among them, such as a garage, are found again as annexes.
     """
-    roofed = [s for s in storeys if s.ceiling_found]
+    indoors = [s for s in storeys if s.ceiling_found and s.covered >= 0.5]
+    roofed = indoors or [s for s in storeys if s.ceiling_found]
     return [
         s
         for s in storeys
-        if s.ceiling_found
+        if any(s is r for r in roofed)
         or all(abs(s.floor.z - r.floor.z) >= settings.min_storey_height for r in roofed)
     ]
 
@@ -143,7 +157,7 @@ def storeys_at_levels(levels, storeys, points, grid, settings):
     for k, level in enumerate(levels):
         near = [s for s in storeys if abs(s.floor.z - level) <= settings.level_tolerance]
         if near:
-            best = max(near, key=lambda s: (s.ceiling_found, s.floor.area))
+            best = min(near, key=lambda s: (not s.ceiling_found, abs(s.floor.z - level)))
             result.append(replace(best, elevation=level))
             continue
         # The scan shows no floor here. Walls can still be found above the level.
@@ -161,13 +175,20 @@ def storeys_at_levels(levels, storeys, points, grid, settings):
     return result
 
 
-def trace_floor(points, storey, walls, axis, settings):
+def trace_floor(points, storey, walls, axis, settings, floor_grid):
     """Floor boundaries: a list of [outer, hole, hole, ...] per separate area."""
     # Work square to the building, so that straight edges stay straight in the raster.
     c, s = np.cos(axis), np.sin(axis)
     turn = np.array([[c, s], [-s, c]])
     walls = [replace(w, start=turn @ w.start, end=turn @ w.end) for w in walls]
-    xy = points[np.abs(points[:, 2] - storey.floor.z) < 0.03, :2] @ turn.T
+    if storey.room is None:
+        on_floor = np.abs(points[:, 2] - storey.floor.z) < 0.03
+    else:
+        # The floor may slope, and may run on outside through an open door.
+        on_floor = np.abs(points[:, 2] - storey.floor.z) < 0.5
+        on_floor[on_floor] = np.abs(storey.floor_plane.distance(points[on_floor])) < 0.03
+        on_floor[on_floor] = floor_grid.sample(storey.room, points[on_floor, :2])
+    xy = points[on_floor, :2] @ turn.T
     if storey.floor.area == 0 or not len(xy):
         return []
     grid = Grid(xy.min(axis=0), xy.max(axis=0), settings.floor_cell)
@@ -176,14 +197,20 @@ def trace_floor(points, storey, walls, axis, settings):
     # Under furniture the floor is hidden, but something stands there and there
     # is a ceiling overhead. A stair void has nothing standing in it.
     mask = _solid_mask(xy, grid, settings)
-    if storey.ceiling_found:
-        overhead = points[np.abs(points[:, 2] - storey.ceiling_z) < 0.15, :2] @ turn.T
+    if storey.ceiling_found or storey.room is not None:
         standing = points[
             (points[:, 2] > storey.floor.z + 0.1) & (points[:, 2] < storey.ceiling_z - 0.5), :2
         ] @ turn.T
         inside = ((standing >= xy.min(axis=0)) & (standing <= xy.max(axis=0))).all(axis=1)
         covered = ndimage.binary_closing(grid.mask(standing[inside]), iterations=2)
-        mask |= covered & _solid_mask(overhead, grid, settings)
+        if storey.room is None:
+            overhead = points[np.abs(points[:, 2] - storey.ceiling_z) < 0.15, :2] @ turn.T
+            mask |= covered & _solid_mask(overhead, grid, settings)
+        else:
+            ij = np.stack(np.indices(grid.shape), axis=-1)
+            places = (grid.origin + (ij + 0.5) * grid.cell) @ turn
+            inside_room = floor_grid.sample(storey.room, places.reshape(-1, 2))
+            mask |= covered & inside_room.reshape(grid.shape)
     x, y = np.meshgrid(
         *(grid.origin[k] + (np.arange(grid.shape[k]) + 0.5) * grid.cell for k in range(2)),
         indexing="ij",

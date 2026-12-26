@@ -7,7 +7,7 @@
 4. Tidy up: join pieces, align to the building axes and close corners.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy import ndimage
@@ -26,6 +26,8 @@ class Wall:
     two_sided: bool  # False when only one face was scanned, so thickness is assumed
     coverage: float = 0.0
     confidence: float = 0.0
+    base: float | None = None  # set when it starts below its storey's floor
+    top: float | None = None  # set when it stops at the foot of the wall above
 
     @property
     def length(self):
@@ -313,10 +315,15 @@ def pair_faces(faces, storey, floor_grid, settings):
         a, b = faces[i], faces[j]
         side = np.sign(gap)
         # The room must be outside the pair, not between the two faces.
-        if a.room_side == side:
-            continue
         flip = np.sign(a.normal @ b.normal)
-        if b.room_side * flip == -side:
+        inward_a = a.room_side == side
+        inward_b = b.room_side * flip == -side
+        # Through a thin wall, the far face can seem to have the room behind it.
+        # The near face then points the same way, so there is only one room.
+        thin_wall = thickness < 0.25 and (
+            (inward_a and b.room_side * flip == side) or (inward_b and a.room_side == -side)
+        )
+        if (inward_a or inward_b) and not thin_wall:
             continue
         shift = float((b.origin - a.origin) @ a.direction)
         sense = float(np.sign(a.direction @ b.direction))
@@ -442,28 +449,57 @@ def covers(other, wall, reach):
 def drop_repeats(storeys, walls_of):
     """Remove walls found again in another storey that overlaps it in height.
 
-    Split levels share walls. The longer copy stays.
+    Split levels share walls. The longer copy stays, and reaches down to the lower
+    floor, or a short wall fills in beneath it. A copy that runs on past the other keeps only the part that is new.
     """
     everything = [(s, w) for s, walls in zip(storeys, walls_of) for w in walls]
     everything.sort(key=lambda item: -item[1].length * (1.3 if item[1].two_sided else 1))
     kept = []
     for storey, wall in everything:
-        repeated = False
         for other_storey, other in kept:
-            if other_storey is storey:
+            if other_storey is storey or not _share_height(storey, other_storey):
                 continue
-            shared = min(storey.ceiling_z, other_storey.ceiling_z) - max(
-                storey.floor.z, other_storey.floor.z
-            )
-            height = min(
-                storey.ceiling_z - storey.floor.z, other_storey.ceiling_z - other_storey.floor.z
-            )
-            if shared > 0.5 * height and covers(other, wall, 0.15):
-                repeated = True
+            if covers(other, wall, 0.15):
+                if wall.length > 0.6 * other.length:
+                    base = min(b for b in (wall.base, storey.elevation) if b is not None)
+                    if other.base is None:
+                        other.base = other_storey.elevation
+                    other.base = min(other.base, base)
+                elif other_storey.elevation - storey.elevation > 0.15:
+                    # Fill in below the longer wall, down to the lower floor.
+                    kept.append((storey, replace(wall, top=other_storey.elevation)))
+                wall = None
                 break
-        if not repeated:
+            wall = _without(wall, other, 0.15)
+            if wall is None:
+                break
+        if wall is not None:
             kept.append((storey, wall))
     return [[w for s, w in kept if s is storey] for storey in storeys]
+
+
+def _share_height(a, b):
+    shared = min(a.ceiling_z, b.ceiling_z) - max(a.floor.z, b.floor.z)
+    return shared > 0.5 * min(a.ceiling_z - a.floor.z, b.ceiling_z - b.floor.z)
+
+
+def _without(wall, other, reach):
+    """Cut off the end of `wall` that runs along `other`. None if little is left."""
+    offset = np.array([other.start, other.end]) - wall.start
+    if (
+        abs(wall.direction @ other.normal) > np.sin(np.radians(5))
+        or np.abs(offset @ wall.normal).min() > reach
+    ):
+        return wall
+    low, high = np.sort(offset @ wall.direction)
+    if high < 0.3 or low > wall.length - 0.3:
+        return wall
+    before, after = low, wall.length - high
+    if max(before, after) < 0.5:
+        return None
+    if before > after:
+        return replace(wall, end=wall.start + low * wall.direction)
+    return replace(wall, start=wall.start + high * wall.direction)
 
 
 def main_axis(walls):
