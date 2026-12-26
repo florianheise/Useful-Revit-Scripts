@@ -27,6 +27,23 @@ Create makes the wall types itself, in steps of 10 mm. They are named after thei
 
 Each new element's Comments parameter records the measured thickness and, for walls, the confidence.
 
+### Trees
+
+1. For part of a large scan, open a 3D view and set a section box. Include the ground around the trees.
+2. Click **Find trees**. It lists each tree with its height, crown width, trunk diameter at 1.4 m and confidence. Low-confidence ones start unticked. This button needs no Python.
+3. Place the ticked trees and check them against the scan. Running it again adds only trees that are not in the model yet. One undo removes a batch.
+4. Click **Send to TreeID**, then **Send directly**. The first time, it asks for the address of your TreeID app, and for its access code if it has one. Open the site from the message that follows. To move it to your phone, scan the code under **Open on another device**.
+5. Identify the trees in TreeID. Open each one from the list or the map, so that the name goes to that tree. Changes are sent as you make them, or when the phone next has signal.
+6. Click **Update from TreeID**. Each tree gets its common name, scientific name, plant family, origin, how it was identified, whether a specialist verified it, and notes. They are under Identity Data, and work in schedules and tags. One undo takes them out again.
+
+Trees are matched by a hidden id, so moving or renumbering them is safe. Trees deleted in TreeID are listed but stay in the model. Sending again adds new trees, but does not change the position or size of ones already sent.
+
+**What is shared:** the trees' positions, sizes, names and notes, and the project's name and address, are stored on your TreeID server. Photos and the scan are not. Anyone with the site's link can see and change the trees, and the link is saved in the model. **Stop sharing** in TreeID deletes the server's copy. To keep everything off the internet, choose **Save as a file** instead, which cannot bring names back.
+
+Trees are solids in the Planting category, marked T1, T2 and so on, with their sizes in Comments. **Find trees** does not use the results of Detect, and Create does not touch the trees.
+
+Map positions are exact when the shared coordinates are MGA (GDA94 or GDA2020). Otherwise they are measured from the survey point, taken to be at the project address.
+
 ## Make a door type
 
 **Door type** makes a loadable door family from one door in the scan.
@@ -111,23 +128,6 @@ Doors and windows with the same size and layout share one family, for both hands
 3. Confirm. It draws a profile family for each rail and makes a railing type with these profiles, their heights, and the balusters and posts at their scanned spacing. A handrail on a wall gets its brackets at the scanned spacing. It does not place a railing. Draw one with the new type.
 
 If the floor is not in the box, it asks for the height. The report is saved as `create-report-….txt` in the job folder.
-
-### Trees
-
-1. For part of a large scan, open a 3D view and set a section box. Include the ground around the trees.
-2. Click **Find trees**. It lists each tree with its height, crown width, trunk diameter at 1.4 m and confidence. Low-confidence ones start unticked. This button needs no Python.
-3. Place the ticked trees and check them against the scan. Running it again adds only trees that are not in the model yet. One undo removes a batch.
-4. Click **Send to TreeID**, then **Send directly**. The first time, it asks for the address of your TreeID app, and for its access code if it has one. Open the site from the message that follows. To move it to your phone, scan the code under **Open on another device**.
-5. Identify the trees in TreeID. Open each one from the list or the map, so that the name goes to that tree. Changes are sent as you make them, or when the phone next has signal.
-6. Click **Update from TreeID**. Each tree gets its common name, scientific name, plant family, origin, how it was identified, whether a specialist verified it, and notes. They are under Identity Data, and work in schedules and tags. One undo takes them out again.
-
-Trees are matched by a hidden id, so moving or renumbering them is safe. Trees deleted in TreeID are listed but stay in the model. Sending again adds new trees, but does not change the position or size of ones already sent.
-
-**What is shared:** the trees' positions, sizes, names and notes, and the project's name and address, are stored on your TreeID server. Photos and the scan are not. Anyone with the site's link can see and change the trees, and the link is saved in the model. **Stop sharing** in TreeID deletes the server's copy. To keep everything off the internet, choose **Save as a file** instead, which cannot bring names back.
-
-Trees are solids in the Planting category, marked T1, T2 and so on, with their sizes in Comments. **Find trees** does not use the results of Detect, and Create does not touch the trees.
-
-Map positions are exact when the shared coordinates are MGA (GDA94 or GDA2020). Otherwise they are measured from the survey point, taken to be at the project address.
 
 ## Correct the plan
 
@@ -259,10 +259,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
 - **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The roof built from traced lines had the same ridge height as before, within 20 mm. The automatic layout was run on eight houses in an open aerial photo of Auckland (LINZ, CC BY 4.0) with made-up walls: on seven it kept the right layout it was given, and on the eighth it found the gables that were missing from it. Where a step in the roof was left out of the walls, it stayed missing. With the scan of the real house and one real picture, it gave two separate pyramid roofs with low roofs beside them, as the picture shows, also when the picture was up to 600 mm out of place.
 - **Survey drawing:** made-up drawings, some up to 800 mm out of place and turned with the building. On the scan of the real house, with a made-up outline 700 mm out of place, it was put back within 10 mm. Reading a drawing was run with a stand-in for Revit. No real survey has been tried.
-- **Not confirmed in Revit:** Door type, Window type, Doors and windows, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
-- **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **Trees:** both buttons and their windows ran under Wine, from IronPython 3.4, with a stand-in for Revit and a made-up site under a turned and shifted scan. All three trees were found, measured, placed and exported, and none were repeated on a second run. The round trip was run the same way with a TreeID server on the same computer: trees were sent, one was named and one deleted in a simulated phone, and the right tree in the model got the name. On the thinned house scan it listed one tree, with low confidence, where one stands at the edge, and nothing inside the house.
-- **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. It is corrected, but the corrected version has not been run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
-- **Not confirmed in Revit:** the tree buttons, Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
+- **Not confirmed in Revit:** Door type, Window type, Doors and windows, Handrail type, Joinery, the tree buttons, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder. For the tree finder, `dotnet test trees/tests`.
