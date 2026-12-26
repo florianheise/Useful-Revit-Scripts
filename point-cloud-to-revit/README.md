@@ -102,6 +102,16 @@ Doors and windows with the same size and layout share one family, for both hands
 - Doors and windows that Detect did not find are not in the list. Draw them with **Mark up**, then choose **Measure everything again**.
 - If the scan is coarse, few openings can be measured closely. The rest have the size from Detect, which can be some centimetres off, and plain families.
 
+## Make a handrail type
+
+**Handrail type** makes a railing type from one handrail in the scan.
+
+1. In a 3D view, set the section box tightly around a straight piece of the handrail, 1 to 6 m long. Include the floor or the stair under it, and the wall if it is fixed to one. Leave out landings, corners and other railings.
+2. Click **Handrail type**. The preview in your browser shows the section it found over the scanned points, and the kind of handrail: on a wall, or a balustrade with balusters, posts, a solid or glass panel, or rails only.
+3. Confirm. It draws a profile family for each rail and makes a railing type with these profiles, their heights, and the balusters and posts at their scanned spacing. A handrail on a wall gets its brackets at the scanned spacing. It does not place a railing. Draw one with the new type.
+
+If the floor is not in the box, it asks for the height. The report is saved as `create-report-….txt` in the job folder.
+
 ## Correct the plan
 
 **Mark up** opens the plan in your browser, over a picture of the scan. Use a mouse, a pen or a finger. It saves as you go, and **Undo** takes any step back. The original result is kept.
@@ -194,6 +204,11 @@ It gives a first draft to check, not a finished model.
 - **Exterior soffits:** flat undersides of eaves, porches and balconies next to the house become ceilings, from the wall to the edge that was scanned. Their Comments say "exterior soffit". Where only part of an eave was scanned, the soffit can be too short, so check these. A sloping soffit is not made separately: it is the underside of its roof.
 - Curved roof surfaces, such as vaults, cones and domes, are not modelled. Pitched roofs that are completed keep straight eaves. Stairs and services are not modelled either.
 - Floors are flat. Voids of 1.5 m² or more are kept on upper storeys. The lowest storey is filled in, so an opening to a cellar is not cut.
+- **Handrails:** the section comes out as round, oval, rectangular, with rounded edges, or traced from the points if it is moulded. The scan seldom shows the underside or the side next to a wall. A round or rectangular section is completed from what was seen, and the preview says how much that was. Check the size with a ruler if it matters: laser scans tend to blur edges by a few millimetres.
+- A handrail must be straight in the box. End caps, bends, and scrolled or twisted balusters are not modelled. Glass is often missing from a scan, so a glass balustrade can come out as posts or rails only.
+- **Supports of a handrail:** brackets are taken from a handrail support family that is loaded in the model. Their spacing comes from the scan, their shape does not. If fewer than two were seen, they go at the posts, or 1 m apart on a wall, and the report says that this is assumed. Revit gives brackets to handrails only, not to top rails.
+- **Coarse scans:** with points more than 15 mm apart, the section of a rail cannot be measured. Rails, their heights and the posts are still found, and the size is taken as 42 mm for rails and 50 mm for posts. The preview says so. Balusters are not found in such a scan.
+- A low wall under a railing is recognised and reported, but it is not part of the type.
 - Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
 
@@ -215,6 +230,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Detection:** made-up two-storey buildings with noise, furniture, doors, windows, a stair void, a garden, a sunken garage, rooms with different floor and ceiling heights, and gable, hipped, flat and raked roofs. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density. In a building with four windows, three doors, two columns, a cupboard and a picture, it found exactly the openings and columns that are there, within 30 mm. Ceilings came out within 10 mm in height, including a bulkhead and a stair void. A hip roof of which less than half was scanned, and a gable roof scanned from one side, were completed with every corner within 120 mm.
 - **Curves:** a made-up house with a half-round end, a curved partition, a curved window, a door on an arc and a soffit all round, at two rotations. Radii came out within 30 mm and wall thickness within 10 mm.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
+- **Handrail type:** 14 made-up handrails, level and on a stair, on a wall and free-standing. All 14 kinds were right, and the sections came out within 5 mm. Brackets on a wall were found within 10 mm. In the stairwell of the 3DSES scan it recognised three pieces of tube handrail on a wall (32 to 34 mm) and a balustrade with a handrail beside it. Their true sizes are not known. The wall brackets there came out 1.10 m apart in all three pieces. On a thinned copy of a real house, with one point every 50 mm, it found the three rails of each of two balcony railings and a post, but such a copy cannot show the profile. The API calls compile against the Revit 2027 API, and the button was run with a stand-in for Revit. It has not been run in Revit yet.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating, curves included, were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. After it was corrected, a second run made 140 walls, 31 ceilings and soffits and 21 roofs, and none of the roofs had to be made in another way. One roof stopped short of its ridge there. That is corrected too, but not run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Door type:** simulated scans of doors, closed, open at 15 to 135 degrees, double, glazed, and seen from one or both sides. Width and height came out within 10 mm, except up to 30 mm in width where the open leaf hid the wall. On four doors of the school in the 3DSES dataset, three seen from the corridor and one from its office, the widths were 932 to 952 mm and the heights 2052 to 2056 mm. Hinge sides were right by eye. There is no tape measure to compare with. Making the family was run in IronPython 2.7 and 3.4 with a stand-in for Revit that keeps the constraints.
