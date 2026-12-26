@@ -35,8 +35,11 @@ TOO_FEW = (
 )
 
 
-def measure_window(points):
-    """The measurements of the window in these points, see the module. Raises ValueError without a window."""
+def measure_window(points, frames=None):
+    """The measurements of the window in these points, see the module. Raises ValueError without a window.
+
+    frames gives the directions that the wall can have, if they are known. Otherwise they are found.
+    """
     if len(points) < 2000:
         raise ValueError(TOO_FEW)
     points = thin(points, SPACING)
@@ -44,7 +47,7 @@ def measure_window(points):
     bottom = np.percentile(points[:, 2], 0.05)
     looks = []
     # The search for the direction of the wall leaves out what is close to the floor.
-    for frame in in_wall_frames(points, bottom - 0.3, 2):
+    for frame in frames or in_wall_frames(points, bottom - 0.3, 2):
         frame = _line_up(frame, points)
         p = frame.local(points, 0.0)
         for share, face in _faces(p):
@@ -156,7 +159,7 @@ def _describe(best, points):
                 notes.append(
                     "The frame is level with the wall, and its end was not seen on every side. Check the width and height."
                 )
-                measured["width"], measured["height"] = seen[0] and seen[2], seen[1] and seen[3]
+                measured["width"], measured["height"] = bool(seen[0] and seen[2]), bool(seen[1] and seen[3])
     depth = out * (face - v)
 
     # The other face of the wall, if it was scanned.
