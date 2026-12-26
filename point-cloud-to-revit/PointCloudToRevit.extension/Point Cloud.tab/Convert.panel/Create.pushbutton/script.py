@@ -61,25 +61,14 @@ for kind, types_of in (("door", inserts.door_types), ("window", inserts.window_t
         script.exit()
     openings[kind] = inserts.PLAIN if picked == CUT else loaded.get(picked)
 
-column = None
+columns = False
 count = sum(c["confidence"] >= minimum for storey in result["storeys"] for c in storey["columns"])
 if count:
-    LEAVE = "Leave them out"
-    loaded = inserts.column_types(doc)
-    if loaded:
-        picked = forms.SelectFromList.show(
-            [LEAVE] + sorted(loaded), title="Type for the {} column(s) found".format(count)
-        )
-        if not picked:
-            script.exit()
-        column = loaded.get(picked)
-    else:
-        if not forms.alert(
-            "The scan shows {} column(s), but no column family is loaded in this model, so they will be "
-            "left out. To add them, cancel this, load a column family and run Create again.".format(count),
-            cancel=True,
-        ):
-            script.exit()
+    ADD, LEAVE = "Create {} column(s)".format(count), "Leave them out"
+    picked = forms.CommandSwitchWindow.show([ADD, LEAVE], message="Columns, modelled to the scanned size")
+    if not picked:
+        script.exit()
+    columns = picked == ADD
 
 roof = None
 if result["roofs"]:
@@ -100,7 +89,7 @@ if result["storeys"] and not result["levels_given"]:
         script.exit()
 
 report = build.build(
-    doc, result, [types[n] for n in names], floors[floor], roof, minimum, levels == NEW, openings, column
+    doc, result, [types[n] for n in names], floors[floor], roof, minimum, levels == NEW, openings, columns
 )
 for line in report:
     print(line)

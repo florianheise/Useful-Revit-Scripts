@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from pc2rvt_addin.plan import clean_loop, fraction_inside, nearest, round_size, size_name, slope_edge
+from pc2rvt_addin.plan import clean_loop, column_outline, fraction_inside, nearest, round_size, size_name, slope_edge
 from pc2rvt_addin.tiles import make_tiles, read_tile
 
 
@@ -67,3 +67,12 @@ def test_slope_edge_is_made_at_a_pointed_corner():
 def test_equal_doors_share_a_type_name():
     sizes = [[round_size(v) for v in door] for door in ((0.822, 2.041), (0.818, 2.038))]
     assert size_name("Single", sizes[0]) == size_name("Single", sizes[1]) == "Single 820 x 2040 mm (scan)"
+
+
+def test_column_outline_turns_with_the_building():
+    column = {"centre": (10, 20), "width": 0.6, "depth": 0.2, "angle": 1.5707963, "round": False}
+    corners = column_outline(column)
+    assert corners[0] == pytest.approx((10.1, 19.7))
+    assert corners[2] == pytest.approx((9.9, 20.3))
+    ring = column_outline(dict(column, width=0.4, depth=0.4, round=True))
+    assert all(((x - 10) ** 2 + (y - 20) ** 2) ** 0.5 == pytest.approx(0.2) for x, y in ring)

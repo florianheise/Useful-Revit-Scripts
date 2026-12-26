@@ -4,9 +4,10 @@ from __future__ import division
 import math
 
 from Autodesk.Revit import DB
+from System.Collections.Generic import List
 
 from pc2rvt_addin import FEET
-from pc2rvt_addin.plan import size_name
+from pc2rvt_addin.plan import column_outline, size_name
 
 PLAIN = "plain"  # cut a rectangular hole instead of placing a family
 WIDTHS = {
@@ -19,31 +20,22 @@ HEIGHTS = {
 }
 
 
-def symbols(doc, categories, placement):
-    """Loaded family types that can be placed that way, by a readable name."""
+def _wall_inserts(doc, category):
+    """Loaded types that go into an ordinary wall, by a readable name."""
     found = {}
-    for category in categories:
-        for symbol in DB.FilteredElementCollector(doc).OfClass(DB.FamilySymbol).OfCategory(category):
-            # Curtain wall doors are doors too, but do not go into an ordinary wall.
-            if symbol.Family.FamilyPlacementType == placement:
-                found["{}: {}".format(symbol.FamilyName, _name(symbol))] = symbol
+    for symbol in DB.FilteredElementCollector(doc).OfClass(DB.FamilySymbol).OfCategory(category):
+        # Curtain wall doors are doors too, but need a curtain wall.
+        if symbol.Family.FamilyPlacementType == DB.FamilyPlacementType.OneLevelBasedHosted:
+            found["{}: {}".format(symbol.FamilyName, _name(symbol))] = symbol
     return found
 
 
 def door_types(doc):
-    return symbols(doc, [DB.BuiltInCategory.OST_Doors], DB.FamilyPlacementType.OneLevelBasedHosted)
+    return _wall_inserts(doc, DB.BuiltInCategory.OST_Doors)
 
 
 def window_types(doc):
-    return symbols(doc, [DB.BuiltInCategory.OST_Windows], DB.FamilyPlacementType.OneLevelBasedHosted)
-
-
-def column_types(doc):
-    return symbols(
-        doc,
-        [DB.BuiltInCategory.OST_Columns, DB.BuiltInCategory.OST_StructuralColumns],
-        DB.FamilyPlacementType.TwoLevelsBased,
-    )
+    return _wall_inserts(doc, DB.BuiltInCategory.OST_Windows)
 
 
 def _name(symbol):
@@ -53,10 +45,7 @@ def _name(symbol):
 def _set_size(element, keys, metres):
     """Set the first of these parameters that exists. True if it now has that value."""
     for key in keys:
-        if isinstance(key, str):
-            parameter = element.LookupParameter(key)
-        else:
-            parameter = element.get_Parameter(key)
+        parameter = element.get_Parameter(key)
         if parameter is not None and not parameter.IsReadOnly:
             if parameter.StorageType == DB.StorageType.Double:
                 return bool(parameter.Set(metres / FEET))
@@ -122,27 +111,29 @@ def add_opening(doc, wall, level, ends, base, opening, symbol):
     return element, sized
 
 
-def add_column(doc, column, level, base, symbol):
-    """Place one column. base is the height of its foot in metres. Returns (element, sized)."""
-    width, depth = column["width"], column["depth"]
-    sized = False
+def add_column(doc, column, base):
+    """Model one column as a solid in the Columns category. base is its foot in metres.
+
+    Revit has no call that makes an in-place family. A DirectShape is the nearest thing
+    to one: it belongs to this model only and needs no family.
+    """
+    points = [DB.XYZ(x / FEET, y / FEET, base / FEET) for x, y in column_outline(column)]
+    loop = DB.CurveLoop()
     if column["round"]:
-        across = (width + depth) / 2
-        symbol, sized = _sized(doc, symbol, [(("Diameter", "b"), across)])
-    if not sized:
-        symbol, sized = _sized(doc, symbol, [(("Width", "b"), width), (("Depth", "h", "d"), depth)])
-    _activate(doc, symbol)
-    structural = symbol.Category.BuiltInCategory == DB.BuiltInCategory.OST_StructuralColumns
-    kind = DB.Structure.StructuralType.Column if structural else DB.Structure.StructuralType.NonStructural
-    foot = DB.XYZ(column["centre"][0] / FEET, column["centre"][1] / FEET, base / FEET)
-    element = doc.Create.NewFamilyInstance(foot, symbol, level, kind)
-    offset = base / FEET - level.ProjectElevation
-    for key, value in (
-        (DB.BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, level.Id),
-        (DB.BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, offset + column["height"] / FEET),
-        (DB.BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, offset),
-    ):
-        element.get_Parameter(key).Set(value)
-    axis = DB.Line.CreateBound(foot, foot + DB.XYZ(0, 0, 1))
-    DB.ElementTransformUtils.RotateElement(doc, element.Id, axis, column["angle"])
-    return element, sized
+        # Two halves, because Revit does not extrude a loop of one closed curve.
+        for i in (0, 2):
+            loop.Append(DB.Arc.Create(points[i], points[(i + 2) % 4], points[i + 1]))
+    else:
+        for i, point in enumerate(points):
+            loop.Append(DB.Line.CreateBound(point, points[(i + 1) % 4]))
+    loops = List[DB.CurveLoop]()
+    loops.Add(loop)
+    solid = DB.GeometryCreationUtilities.CreateExtrusionGeometry(
+        loops, DB.XYZ(0, 0, 1), column["height"] / FEET
+    )
+    shapes = List[DB.GeometryObject]()
+    shapes.Add(solid)
+    element = DB.DirectShape.CreateElement(doc, DB.ElementId(DB.BuiltInCategory.OST_Columns))
+    element.SetShape(shapes)
+    element.SetName("Column from point cloud")
+    return element

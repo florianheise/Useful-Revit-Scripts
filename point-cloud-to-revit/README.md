@@ -18,7 +18,7 @@ A **Point Cloud** tab appears.
 1. Link the ReCap file (`.rcp` or `.rcs`).
 2. Open a 3D view and set a section box around the area. Start with one or two storeys. Include the floor and the ceiling.
 3. Click **Detect**. Choose whether to find the floor levels in the scan or use levels you have drawn in the model. It does not change the model. A plan of what it found opens in your browser.
-4. Check the plan, then click **Create**. Choose which walls to keep, your wall, floor, door, window, column and roof types, and how to handle levels. For doors and windows you can also cut plain openings, which needs no family. One undo removes everything.
+4. Check the plan, then click **Create**. Choose which walls to keep, your wall, floor, door, window and roof types, and how to handle levels. For doors and windows you can also cut plain openings, which needs no family. One undo removes everything.
 
 **Jobs folder** opens the files of every Detect run. **Delete old jobs** clears them, after asking, and keeps the latest result of each model because Create uses it.
 
@@ -44,7 +44,7 @@ It gives a first draft to check, not a finished model.
 - **Doors and windows:** an opening is a clean rectangle missing from a wall face, with its reveals or frame scanned inside the wall. Openings from the floor up count as doors, so a wide passage or a sliding door is a "door" too. Which way a door swings is not detected.
 - Openings hidden by curtains, blinds or furniture, and openings that reach the ceiling, can be missed. A closed garage door that is flush with the wall is taken for wall. Tall cupboards and shelves can show up as windows or doors.
 - Sizes are rounded to 10 mm. Create makes a type of that size in the family you choose. If the family has no width and height to set, it keeps its own size and the report says so.
-- **Columns:** free-standing ones from 80 mm to 1 m wide, round or rectangular, that reach what is overhead. Columns built into a wall are not separated from it. A column family must be loaded in the model.
+- **Columns:** free-standing ones from 80 mm to 1 m wide, round or rectangular, that reach what is overhead. Columns built into a wall are not separated from it. Create models each one as a solid of the scanned size in the Columns category, so no family is needed. Revit gives add-ons no way to make a true in-place family. These solids (DirectShapes) are the nearest thing to one, but Edit In-Place and Cut Geometry do not work on them. To change the size, delete the column and model it again.
 - Curved walls, curved roofs, stairs and services are not modelled.
 - Floors are flat. Voids of 1.5 m² or more are kept on upper storeys. The lowest storey is filled in, so an opening to a cellar is not cut.
 - Glazed or thinly scanned walls are often missed.

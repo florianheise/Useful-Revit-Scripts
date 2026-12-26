@@ -171,7 +171,7 @@ def _build_openings(doc, made, chosen, report):
     return counts
 
 
-def _build_columns(doc, storey, number, level, symbol, minimum_confidence, report):
+def _build_columns(doc, storey, number, minimum_confidence, report):
     count = 0
     for column in storey["columns"]:
         if column["confidence"] < minimum_confidence:
@@ -181,7 +181,7 @@ def _build_columns(doc, storey, number, level, symbol, minimum_confidence, repor
         step = DB.SubTransaction(doc)
         step.Start()
         try:
-            element, sized = inserts.add_column(doc, column, level, storey["elevation"], symbol)
+            element = inserts.add_column(doc, column, storey["elevation"])
             _comment(element, "Point cloud: {}, confidence {:.2f}".format(size, column["confidence"]))
             step.Commit()
         except Exception as error:
@@ -189,11 +189,6 @@ def _build_columns(doc, storey, number, level, symbol, minimum_confidence, repor
             report.append("Level {}: a column could not be created. {}".format(number, error))
             continue
         count += 1
-        if not sized:
-            report.append(
-                "Level {}: a column is {} in the scan, but the chosen family could not be set "
-                "to that size.".format(number, size)
-            )
     return count
 
 
@@ -206,11 +201,11 @@ def build(
     minimum_confidence,
     new_levels,
     openings=None,
-    column_type=None,
+    columns=False,
 ):
     """Create everything in one transaction. Returns a list of report lines.
 
-    roof_type and column_type are None to leave those out. openings gives a family type,
+    roof_type is None to leave the roofs out. openings gives a family type,
     or inserts.PLAIN, for "door" and "window". One that is missing or None is left out.
     """
     report = []
@@ -304,10 +299,8 @@ def build(
                             wall_type.Width * FEET * 1000,
                         )
                     )
-            if column_type is not None:
-                counts["columns"] += _build_columns(
-                    doc, storey, number, level, column_type, minimum_confidence, report
-                )
+            if columns:
+                counts["columns"] += _build_columns(doc, storey, number, minimum_confidence, report)
         doc.Regenerate()
         cut = _build_openings(doc, made, openings or {}, report)
         if roof_type is not None and result["roofs"]:

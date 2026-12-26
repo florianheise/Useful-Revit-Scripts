@@ -23,6 +23,19 @@ def round_size(metres, step=0.01):
     return round(metres / step) * step
 
 
+def column_outline(column):
+    """Four points round a column: its corners, or the ends of two diameters if it is round."""
+    a, b = column["width"] / 2, column["depth"] / 2
+    if column["round"]:
+        a = b = (a + b) / 2
+        points = [(a, 0), (0, a), (-a, 0), (0, -a)]
+    else:
+        points = [(-a, -b), (a, -b), (a, b), (-a, b)]
+    c, s = math.cos(column["angle"]), math.sin(column["angle"])
+    x, y = column["centre"]
+    return [(x + p * c - q * s, y + p * s + q * c) for p, q in points]
+
+
 def clean_loop(loop, shortest):
     """Drop points closer together than Revit's shortest allowed line."""
     out = []
