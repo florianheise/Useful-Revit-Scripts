@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,7 +17,7 @@ public static class ExportCommand
     {
         var document = application.ActiveUIDocument.Document;
         var trees = PlacedTrees.Read(document);
-        var siteId = Notes.Read(document.ProjectInformation) is { } notes && notes.TryGetValue("SiteId", out var id) ? id : null;
+        var siteId = PlacedTrees.SiteNote(document, "SiteId");
         if (trees.Count == 0 || siteId == null)
         {
             TaskDialog.Show("TreeID", "There are no trees from TreeID in this model yet. Use Find trees first.");
@@ -49,10 +50,25 @@ public static class ExportCommand
                 : string.Format(CultureInfo.CurrentCulture, "This model isn't on map grid coordinates, so positions are measured from its survey point, taken to be at the project address "
                     + "({0:0.0000}, {1:0.0000}). If that is only the suburb or city, the trees will keep their layout but sit in the wrong place on the map. "
                     + "Set the exact spot with Manage > Location first if you need it.", siteLatitude, siteLongitude),
-            CommonButtons = TaskDialogCommonButtons.Ok | TaskDialogCommonButtons.Cancel,
-            DefaultButton = TaskDialogResult.Ok,
+            CommonButtons = TaskDialogCommonButtons.Cancel,
         };
-        if (ask.Show() != TaskDialogResult.Ok) return;
+        ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Send directly",
+            "Stores the trees, with the project's name and address, on your TreeID server. Anyone with the site's link can open them.");
+        ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Save as a file", "Open it in TreeID with Open a backup file. Names can't come back to the model this way.");
+        ask.DefaultButton = TaskDialogResult.CommandLink1;
+        var choice = ask.Show();
+        if (choice is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2)) return;
+        var direct = choice == TaskDialogResult.CommandLink1;
+
+        var key = PlacedTrees.SiteNote(document, "Link");
+        using (var transaction = new Transaction(document, "Prepare trees for TreeID"))
+        {
+            transaction.Start();
+            PlacedTrees.TellCopiesApart(document);
+            if (direct && key == null) PlacedTrees.SetSiteNote(document, "Link", key = TreeIdServer.NewKey());
+            if (transaction.Commit() != TransactionStatus.Committed) return;
+        }
+        trees = PlacedTrees.Read(document);
 
         (double Latitude, double Longitude) Place(XYZ p)
         {
@@ -66,14 +82,6 @@ public static class ExportCommand
 
         var info = document.ProjectInformation;
         var name = string.IsNullOrWhiteSpace(info.Name) ? document.Title : info.Name;
-        var save = new Microsoft.Win32.SaveFileDialog
-        {
-            Title = "Save trees for TreeID",
-            Filter = "TreeID backup (*.json)|*.json",
-            FileName = string.Concat($"{name} trees".Split(Path.GetInvalidFileNameChars())) + ".json",
-        };
-        if (save.ShowDialog() != true) return;
-
         var file = TreeIdFile.Write(siteId, name, info.Address ?? "", trees.Select(t =>
         {
             var (latitude, longitude) = Place(t.Foot);
@@ -83,6 +91,44 @@ public static class ExportCommand
                 Height = t.Height, CrownWidth = t.CrownWidth, TrunkDiameter = t.TrunkDiameter, Confidence = t.Confidence, Found = t.Found,
             };
         }));
+        if (direct) Send(application, document, key!, file);
+        else Save(name, file);
+    }
+
+    private static void Send(UIApplication application, Document document, string key, string file)
+    {
+        try
+        {
+            string? link = null;
+            if (Connection.Use(application, server =>
+                {
+                    link = server.LinkTo(key);
+                    return server.Send(key, file);
+                }) is not { } site) return;
+            var done = new TaskDialog("TreeID")
+            {
+                MainInstruction = "The trees are in TreeID",
+                MainContent = UpdateCommand.Apply(document, site) + "\n\nIdentify them on site, then click Update from TreeID to bring the names into the model.",
+                CommonButtons = TaskDialogCommonButtons.Close,
+            };
+            done.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Open the site in TreeID", "It shows a code to open the site on your phone, under Open on another device.");
+            if (done.Show() == TaskDialogResult.CommandLink1) Process.Start(new ProcessStartInfo(link!) { UseShellExecute = true });
+        }
+        catch (TreeIdException e)
+        {
+            TaskDialog.Show("TreeID", e.Message);
+        }
+    }
+
+    private static void Save(string name, string file)
+    {
+        var save = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Save trees for TreeID",
+            Filter = "TreeID backup (*.json)|*.json",
+            FileName = string.Concat($"{name} trees".Split(Path.GetInvalidFileNameChars())) + ".json",
+        };
+        if (save.ShowDialog() != true) return;
         try
         {
             File.WriteAllText(save.FileName, file, new UTF8Encoding(false));

@@ -8,7 +8,7 @@ using TreeID.Detection;
 namespace TreeID.Revit;
 
 /// <summary>A tree in the model, as TreeID placed it. Lengths are in metres, and the foot is in Revit's own feet.</summary>
-internal sealed record PlacedTree(string Id, int Tag, XYZ Foot, double Height, double CrownWidth, double? TrunkDiameter, string Confidence, DateTime Found);
+internal sealed record PlacedTree(DirectShape Element, string Id, int Tag, XYZ Foot, double Height, double CrownWidth, double? TrunkDiameter, string Confidence, DateTime Found);
 
 /// <summary>Draws trees in the model as simple solids of the measured size, and reads them back.</summary>
 internal static class PlacedTrees
@@ -27,8 +27,7 @@ internal static class PlacedTrees
 
         using var transaction = new Transaction(document, "Place trees from scan");
         transaction.Start();
-        if (Notes.Read(document.ProjectInformation) == null)
-            Notes.Write(document.ProjectInformation, new Dictionary<string, string> { ["SiteId"] = Guid.NewGuid().ToString() });
+        if (SiteNote(document, "SiteId") == null) SetSiteNote(document, "SiteId", Guid.NewGuid().ToString());
         var crownMaterial = Material(document, "TreeID Crown", new Color(0x4C, 0x9A, 0x5F), 50);
         var trunkMaterial = Material(document, "TreeID Trunk", new Color(0x7A, 0x55, 0x36), 0);
         var planting = new ElementId(BuiltInCategory.OST_Planting);
@@ -85,16 +84,41 @@ internal static class PlacedTrees
         {
             if (shape.ApplicationId != ApplicationId || Notes.Read(shape) is not { } notes) continue;
             var foot = Centre(shape) + new XYZ(Number(notes["FootX"]), Number(notes["FootY"]), Number(notes["FootZ"]));
-            trees.Add(new PlacedTree(notes["Id"], int.Parse(notes["Tag"], CultureInfo.InvariantCulture), foot, Number(notes["Height"]),
+            trees.Add(new PlacedTree(shape, notes["Id"], int.Parse(notes["Tag"], CultureInfo.InvariantCulture), foot, Number(notes["Height"]),
                 Number(notes["Crown"]), notes["Trunk"] == "" ? null : Number(notes["Trunk"]), notes["Confidence"],
                 DateTime.Parse(notes["Found"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)));
         }
-        // A tree copied in Revit carries the first one's number along, so give repeats their own.
+        return trees.OrderBy(t => t.Tag).ThenBy(t => t.Element.Id.Value).ToList();
+    }
+
+    /// <summary>A tree copied in Revit carries the first one's id and number along. This gives each copy its own. Needs an open transaction.</summary>
+    public static void TellCopiesApart(Document document)
+    {
+        var trees = Read(document);
         var used = new HashSet<string>();
         var highest = trees.Select(t => t.Tag).DefaultIfEmpty(0).Max();
-        return trees.OrderBy(t => t.Tag)
-            .Select(t => used.Add(t.Id) ? t : t with { Id = $"{t.Id}-{highest + 1}", Tag = ++highest }).ToList();
+        foreach (var tree in trees)
+        {
+            if (used.Add(tree.Id)) continue;
+            var notes = new Dictionary<string, string>(Notes.Read(tree.Element)!)
+            {
+                ["Id"] = Guid.NewGuid().ToString(),
+                ["Tag"] = (++highest).ToString(CultureInfo.InvariantCulture),
+            };
+            Notes.Write(tree.Element, notes);
+            tree.Element.ApplicationDataId = notes["Id"];
+            tree.Element.Name = $"TreeID T{highest}";
+            tree.Element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set($"T{highest}");
+        }
     }
+
+    /// <summary>A detail about the whole site, saved in the model, or null.</summary>
+    public static string? SiteNote(Document document, string name) =>
+        Notes.Read(document.ProjectInformation) is { } notes && notes.TryGetValue(name, out var value) ? value : null;
+
+    /// <summary>Saves a detail about the whole site. Needs an open transaction.</summary>
+    public static void SetSiteNote(Document document, string name, string value) =>
+        Notes.Write(document.ProjectInformation, new Dictionary<string, string>(Notes.Read(document.ProjectInformation) ?? new Dictionary<string, string>()) { [name] = value });
 
     private static string Describe(DetectedTree tree) => string.Format(CultureInfo.InvariantCulture,
         "Height {0:0.0} m, crown {1:0.0} m, {2}. {3} confidence.", tree.Height, tree.CrownWidth,
