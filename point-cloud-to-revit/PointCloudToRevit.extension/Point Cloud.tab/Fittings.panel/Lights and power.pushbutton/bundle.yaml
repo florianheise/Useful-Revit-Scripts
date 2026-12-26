@@ -1,0 +1,2 @@
+title: "Lights and\npower"
+tooltip: Finds lights, switches and power outlets by reading the scan closely along the walls and ceilings of the last Detect. Set a section box to search one room. It shows a page with a picture of each, lets you choose which to keep, and places them on the walls and ceilings of the model. Run Detect and Create first.
