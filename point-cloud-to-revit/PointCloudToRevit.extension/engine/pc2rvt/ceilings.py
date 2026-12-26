@@ -6,9 +6,10 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage
 
-from .geometry import Grid, polygon_area, simplify_loop, square_up, trace_loops
+from .geometry import Grid, is_simple, polygon_area, simplify_loop, square_up, trace_loops
 from .levels import SPLIT_LEVEL
 from .rooms import wall_cells
+from .tidy import choose_lines, paint, raster_of, settle, sides, tidy
 
 SAME = 0.06  # heights this close are one ceiling
 MAX_SLOPE = 0.03  # anything steeper is a raked ceiling, which counts as a roof
@@ -17,6 +18,9 @@ MIN_SEEN = 0.25  # share of a ceiling that the scan must show
 MAX_GAP = 0.5  # a larger area without a ceiling is a void, such as over a stair
 DOORWAY = 1.3  # rooms that meet over no more than this have a wall between them
 SLOPED = -1
+LEVEL_WITH = 0.03  # ceilings of one storey this close in height were built level with each other
+VOID = 1.5  # smaller openings are lights, hatches or gaps in the scan
+PRICE = 0.25  # square metres that one metre of edge is worth
 
 
 @dataclass
@@ -224,3 +228,147 @@ def ceilings_of_all(points, storeys, walls_of, mains, maps, labels, enclosed, ro
         places = labels[i] if enclosed[i] else _with_open_areas(maps[i], labels[i], walls)
         result.append(find_ceilings(points, storey, maps[i], places, others, walls, roofs, axis))
     return result
+
+
+def tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, groups, axis, plan):
+    """Give ceilings the shapes they are built in.
+
+    They run straight from wall to wall, change height along straight lines, and lie level
+    with each other where the scan shows a difference of a few centimetres at most. Under
+    the floor of the next storey there is always a ceiling, and so there is over places
+    the scanner did not see at all, such as cupboards. Where it saw the floor but no
+    ceiling is a void. Narrow strips join the ceiling beside them.
+
+    plan: the grid of the storeys' floor masks.
+    """
+    c, s = np.cos(axis), np.sin(axis)
+    turn = np.array([[c, s], [-s, c]])
+    result = [list(ceilings) for ceilings in ceilings_of]
+    for group in groups:
+        owners = [(k, ceiling) for k in group for ceiling in ceilings_of[k]]
+        if not owners:
+            continue
+        heights = _level_heights([(ceiling.z, abs(polygon_area(ceiling.loops[0]))) for _, ceiling in owners])
+        shapes = [[[loop @ turn.T for loop in ceiling.loops]] for _, ceiling in owners]
+        walls = [(turn @ w.start, turn @ w.end, w.thickness) for k in group for w in walls_of[k]]
+        old, grid = raster_of(shapes, 0.05)
+        labels = old.copy()
+
+        # Work with ceilings that meet in the middle of the walls. That keeps edges on both sides in line.
+        low = min(storeys[k].floor.z for k in group)
+        higher = [k for other in groups if storeys[other[0]].floor.z > low + SPLIT_LEVEL for k in other]
+        own = paint([[[loop @ turn.T for loop in area] for k in group for area in floors_of[k]]], grid) > 0
+        room = paint([[[loop @ turn.T for loop in area] for k in higher for area in floors_of[k]]], grid) > 0
+        # A ceiling of the next storey without its floor is over a room two storeys high.
+        tall = paint([[[loop @ turn.T for loop in c.loops] for k in higher for c in ceilings_of[k]]], grid) > 0
+        tall &= ~room
+        gap, (i, j) = ndimage.distance_transform_edt(labels == 0, return_indices=True)
+        gap = gap * grid.cell
+        x, y = (grid.origin[n] + (np.arange(grid.shape[n]) + 0.5) * grid.cell for n in (0, 1))
+        places = np.stack(np.meshgrid(x, y, indexing="ij"), axis=-1).reshape(-1, 2) @ turn
+        scanned = np.zeros(plan.shape, bool)
+        for k in group:
+            scanned |= storeys[k].floor.mask
+        scanned = plan.sample(ndimage.binary_dilation(scanned, iterations=2), places).reshape(grid.shape)
+        inside_walls = np.zeros(grid.shape, bool)
+        for a, b, thickness in walls:
+            inside_walls |= _band(grid, a, b, thickness / 2 + 0.05)
+        unseen = own & ~scanned & ~tall & ~inside_walls & (gap < 1.0) & (labels == 0)
+        # Only what opens onto a room, not what lies behind a wall.
+        parts, _ = ndimage.label(unseen)
+        beside = np.unique(parts[ndimage.binary_dilation(labels > 0, iterations=2)])
+        unseen &= np.isin(parts, beside[beside > 0])
+        fill = (own & room & (gap < 3.0)) | unseen
+        for a, b, thickness in walls:
+            # From each side as far as the middle.
+            fill |= _band(grid, a, b, thickness / 2 + 0.05) & (gap < thickness / 2 + 0.03)
+        labels = np.where((labels == 0) & fill, labels[i, j], labels)
+        # Close what is too small to be a void.
+        holes, _ = ndimage.label(labels == 0)
+        size = np.bincount(holes.ravel()) * grid.cell**2
+        small = np.isin(holes, np.flatnonzero(size < VOID)) & (labels == 0) & own
+        labels = np.where(small, labels[i, j], labels)
+
+        centres = choose_lines([(a, b) for a, b, _ in walls], 0.12, most=50)
+        rough = [side for areas in shapes for area in areas for loop in area for side in sides(loop)]
+        lines = choose_lines(rough, 0.3, centres, 0.3, most=80)
+        new = [[] for _ in group]
+        tidied = tidy(labels, grid, lines, PRICE, smallest=MIN_AREA)
+        tidied = settle(tidied, [[(a, b) for a, b, _ in walls], rough], 0.35)
+        for number, areas in enumerate(tidied, 1):
+            k, ceiling = owners[number - 1]
+            for area in areas:
+                loops = [_to_faces(loop, walls) for loop in area]
+                loops = [loops[0]] + [hole for hole in loops[1:] if abs(polygon_area(hole)) >= VOID]
+                covered = paint([[loops]], grid) > 0
+                if covered.sum() * grid.cell**2 < MIN_AREA:
+                    continue
+                seen = ceiling.seen * (covered & (old > 0)).sum() / covered.sum()
+                new[group.index(k)].append(
+                    Ceiling([loop @ turn for loop in loops], heights[number - 1], round(float(seen), 2))
+                )
+        for k, ceilings in zip(group, new):
+            result[k] = ceilings
+    return result
+
+
+def _level_heights(found):
+    """One height for all ceilings that lie almost level, weighted by their areas."""
+    order = sorted(range(len(found)), key=lambda k: found[k][0])
+    heights, together = [0.0] * len(found), []
+    for k in order + [None]:
+        if together and (k is None or found[k][0] - found[together[0]][0] > LEVEL_WITH):
+            z = np.average([found[m][0] for m in together], weights=[found[m][1] for m in together])
+            for m in together:
+                heights[m] = float(z)
+            together = []
+        together.append(k)
+    return heights
+
+
+def _band(grid, a, b, reach):
+    """Plan cells within reach of a line."""
+    x, y = np.meshgrid(
+        *(grid.origin[k] + (np.arange(grid.shape[k]) + 0.5) * grid.cell for k in (0, 1)), indexing="ij"
+    )
+    length = np.hypot(*(b - a))
+    d = (b - a) / length
+    t = (x - a[0]) * d[0] + (y - a[1]) * d[1]
+    off = (y - a[1]) * d[0] - (x - a[0]) * d[1]
+    return (t > -reach) & (t < length + reach) & (np.abs(off) < reach)
+
+
+def _to_faces(loop, walls):
+    """Move the edges that lie in the middle of a wall to the face of the wall on their side."""
+    lines = []
+    for a, b in sides(loop):
+        length = np.hypot(*(b - a))
+        along = (b - a) / length
+        out = np.array([along[1], -along[0]])
+        offset, best = out @ a, 0.25 * length
+        found = {}
+        for p, q, thickness in walls:
+            if abs((q - p) @ out) > 0.05 * np.hypot(*(q - p)):
+                continue
+            middle = (p + q) @ out / 2
+            if abs(middle - out @ a) > thickness / 2 + 0.1:
+                continue
+            t = sorted((p @ along, q @ along))
+            shared = min(t[1], b @ along) - max(t[0], a @ along)
+            if shared > 0:
+                face = round(float(middle - thickness / 2), 3)
+                found[face] = found.get(face, 0) + shared
+        for face, shared in found.items():
+            if shared > best:
+                offset, best = face, shared
+        lines.append((out, offset))
+    corners = []
+    for k in range(len(loop)):
+        (n, p), (m, q) = lines[k - 1], lines[k]
+        if abs(n[0] * m[1] - n[1] * m[0]) < 0.05:
+            return loop
+        corners.append(np.linalg.solve(np.array([n, m]), [p, q]))
+    corners = np.array(corners)
+    if is_simple(corners) and polygon_area(corners) * polygon_area(loop) > 0:
+        return corners
+    return loop

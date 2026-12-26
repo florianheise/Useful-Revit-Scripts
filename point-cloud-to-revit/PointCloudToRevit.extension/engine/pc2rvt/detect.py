@@ -6,7 +6,7 @@ import numpy as np
 from scipy import ndimage
 
 from . import __version__
-from .ceilings import ceilings_of_all
+from .ceilings import ceilings_of_all, tidy_ceilings
 from .columns import find_columns
 from .framing import complete
 from .geometry import surface_density, thin
@@ -169,6 +169,7 @@ def detect(points, settings=None, log=lambda message: None, levels=None):
         else:
             group.append(k)
     floors_of = tidy_floors(floors_of, beside, axis, settings.min_floor_opening)
+    ceilings_of = tidy_ceilings(ceilings_of, walls_of, floors_of, storeys, beside, axis, grid)
     roofs = find_roofs(points, storeys, grid, settings, planes, axis)
     roofs = complete(roofs, points, storeys, beside, floors_of, ceilings_of, axis)
     log("%d floor level(s) and %d roof plane(s) found" % (len(storeys), len(roofs)))

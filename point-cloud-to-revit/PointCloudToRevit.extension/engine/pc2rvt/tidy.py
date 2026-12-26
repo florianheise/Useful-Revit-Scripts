@@ -42,7 +42,7 @@ def rough_sides(loop, tolerance):
     return found
 
 
-def choose_lines(segments, step, fixed=(), snap=0.35):
+def choose_lines(segments, step, fixed=(), snap=0.35, most=MAX_LINES):
     """Few lines (angle, normal, offset) from many segments, for a plan whose axes are x and y.
 
     fixed holds lines that are known well, such as ridges. A segment near one gives way to it.
@@ -73,7 +73,7 @@ def choose_lines(segments, step, fixed=(), snap=0.35):
                 spans[k] = min(spans[k][0], span[0]), max(spans[k][1], span[1])
                 break
         else:
-            if len(lines) < MAX_LINES:
+            if len(lines) < most:
                 lines.append((angle, normal, float(normal @ middle)))
                 spans.append(span)
     return lines
@@ -300,7 +300,10 @@ def settle(areas_of, segments, reach):
     """Move each straight run of edges onto the original sides along it, in all areas at once.
 
     One line serves edges in different places, and may be a little off in some of them.
+    segments can be several lists, such as walls and then traced sides. The first with
+    sides along a third of the run or more is used.
     """
+    choices = segments if segments and isinstance(segments[0], list) else [segments]
     loops = [loop for areas in areas_of for area in areas for loop in area]
     edges = [(n, k, a, b) for n, loop in enumerate(loops) for k, (a, b) in enumerate(sides(loop))]
     if not edges:
@@ -326,21 +329,15 @@ def settle(areas_of, segments, reach):
         members = np.flatnonzero(run_of == run)
         along, normal, here = spans[members[0]][:3]
         low, high = min(spans[m][3] for m in members), max(spans[m][4] for m in members)
-        found = []
-        for a, b in segments:
-            length = np.hypot(*(b - a))
-            if length < 0.3 or abs((b - a) @ normal) > 0.07 * length:
-                continue
-            t = sorted((a @ along, b @ along))
-            shared = min(t[1], high) - max(t[0], low)
-            at = (a + b) @ normal / 2
-            if shared > 0.2 and abs(at - here) <= reach:
-                found.append((at, shared))
         offset[run] = here
-        if found:
-            found.sort()
-            total = np.cumsum([share for _, share in found])
-            offset[run] = found[int(np.searchsorted(total, total[-1] / 2))][0]
+        for choice in choices:
+            found = _along(choice, along, normal, here, low, high, reach)
+            shared = sum(share for _, share in found)
+            if found and (len(choices) == 1 or shared > 0.3 * (high - low)):
+                found.sort()
+                total = np.cumsum([share for _, share in found])
+                offset[run] = found[int(np.searchsorted(total, total[-1] / 2))][0]
+                break
     moved, start = [], 0
     for loop in loops:
         n = len(loop)
@@ -362,7 +359,27 @@ def raster_of(areas_of, cell):
     loops = [loop for areas in areas_of for area in areas for loop in area]
     every = np.vstack(loops)
     grid = Grid(every.min(axis=0), every.max(axis=0), cell)
-    x, y = (grid.origin[k] + (np.arange(grid.shape[k]) + 0.5) * cell for k in (0, 1))
+    return paint(areas_of, grid), grid
+
+
+def _along(segments, along, normal, here, low, high, reach):
+    """(offset, shared length) of the segments that run beside part of a line."""
+    found = []
+    for a, b in segments:
+        length = np.hypot(*(b - a))
+        if length < 0.3 or abs((b - a) @ normal) > 0.07 * length:
+            continue
+        t = sorted((a @ along, b @ along))
+        shared = min(t[1], high) - max(t[0], low)
+        at = (a + b) @ normal / 2
+        if shared > 0.2 and abs(at - here) <= reach:
+            found.append((float(at), float(shared)))
+    return found
+
+
+def paint(areas_of, grid):
+    """Raster of labels from 1, one for each list of areas."""
+    x, y = (grid.origin[k] + (np.arange(grid.shape[k]) + 0.5) * grid.cell for k in (0, 1))
     xy = np.stack(np.meshgrid(x, y, indexing="ij"), axis=-1).reshape(-1, 2)
     labels = np.zeros(len(xy), int)
     for number, areas in enumerate(areas_of, 1):
@@ -371,7 +388,7 @@ def raster_of(areas_of, cell):
             for hole in area[1:]:
                 covered &= ~inside(hole, xy)
             labels[covered] = number
-    return labels.reshape(grid.shape), grid
+    return labels.reshape(grid.shape)
 
 
 def tidy_floors(floors_of, groups, axis, smallest):

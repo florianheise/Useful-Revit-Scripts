@@ -93,3 +93,19 @@ def test_tidy_floors_keeps_a_stair_void_and_a_wing():
     assert [len(loop) for loop in loops] == [6, 4]
     assert polygon_area(loops[0]) == pytest.approx(polygon_area(outer), abs=0.05)
     assert polygon_area(loops[1]) == pytest.approx(-4, abs=0.05)
+
+
+def test_ceilings_are_level_and_run_from_wall_to_wall():
+    points = syn.furnished_house(1)
+    top = points[:, 2] > syn.HEIGHT - 0.02
+    # The south east room was built 15 mm lower, and its ceiling was seen with a ragged gap by the wall.
+    south_east = (points[:, 0] > 5.06) & (points[:, 1] < 3.44)
+    points[top & south_east, 2] -= 0.015
+    gap = 11.2 + 0.25 * np.sin(6 * points[:, 1])
+    points = points[~(top & south_east & (points[:, 0] > gap))]
+    ceilings = detect(points)["storeys"][0]["ceilings"]
+    assert len(ceilings) == 3
+    assert len({c["elevation"] for c in ceilings}) == 1
+    assert all(len(c["outline"]) == 1 and len(c["outline"][0]) == 4 for c in ceilings)
+    corner = max((np.array(c["outline"][0]) for c in ceilings), key=lambda o: o[:, 0].max() - 0.1 * o[:, 1].max())
+    assert corner[:, 0].max() == pytest.approx(12 - syn.EXTERNAL / 2, abs=0.03)
