@@ -17,6 +17,7 @@ from pc2rvt_addin.railing_plan import (
     rail_roles,
     set_out,
     size_text,
+    support_layout,
     tidy,
     type_name,
 )
@@ -207,7 +208,7 @@ def _use_family(doc, infos_of, part, title, report):
     infos_of returns them. They are asked for again each time, because what Revit handed out
     before a step was undone is no longer valid.
     """
-    name = "{} (scan)".format(size_text(part, "depth"))
+    name = "{} ({})".format(size_text(part, "depth"), "assumed" if part.get("assumed") else "scan")
     for symbol in _upright_types(doc, part, name):
 
         def assign():
@@ -240,6 +241,12 @@ def _place_uprights(doc, railing, result, others, report):
     pattern = placement.BalusterPattern
     placement.UseBalusterPerTreadOnStairs = False
     steps, end_posts = set_out(result)
+    low = (result["low_wall"] or 0.0) / FEET
+    if end_posts:
+        for info in _end_posts(placement):
+            info.BaseReferenceName = arch.BalusterInfo.GetReferenceNameForHost()
+            info.TopReferenceName = arch.BalusterInfo.GetReferenceNameForTopRail()
+            info.BaseOffset, info.TopOffset, info.Offset = low, 0.0, result["posts"]["offset"] / FEET
     for index in range(pattern.GetBalusterCount() - 1, 0, -1):
         pattern.RemoveBaluster(index)
     if not steps:
@@ -259,7 +266,9 @@ def _place_uprights(doc, railing, result, others, report):
                 info.BaseReferenceName = stands_on["name"]
             info.TopReferenceName = above
             part = result["posts"] if what == "post" else result["balusters"]
-            info.BaseOffset = info.TopOffset = 0.0
+            info.TopOffset = 0.0
+            # On a low wall they start at its top. The railing line itself lies on the floor.
+            info.BaseOffset = low if info.BaseReferenceName == host else 0.0
             info.Offset = part["offset"] / FEET
         pattern.EndSpace = 0.0
         pattern.DistributionJustification = arch.PatternJustification.SpreadPatternToFit
@@ -277,7 +286,44 @@ def _place_uprights(doc, railing, result, others, report):
             _use_family(doc, lambda: uprights(what), result[key], key, report)
 
 
-def _add_handrail(doc, railing, rail, profile, place, wall, name, report):
+def _supports(doc, rail_type, rail, has_posts, report):
+    """Give a handrail its brackets, at the scanned spacing. The size of the bracket is that of its family."""
+    symbols = DB.FilteredElementCollector(doc).OfClass(clr.GetClrType(DB.FamilySymbol)).OfCategory(
+        DB.BuiltInCategory.OST_RailingSupport
+    )
+    # What the copied type has is sure to fit, so it comes first.
+    choices = [rail_type.SupportTypeId] + [symbol.Id for symbol in symbols]
+    layout, distance, seen = support_layout(rail, has_posts)
+
+    for symbol in choices:
+        if symbol is None or symbol == NOTHING:
+            continue
+
+        def assign():
+            rail_type.SupportTypeId = symbol
+            if layout == "posts":
+                rail_type.SupportLayout = arch.RailSupportsLayout.AlignWithRailingPosts
+            else:
+                rail_type.SupportLayout = arch.RailSupportsLayout.FixedDistance
+                rail_type.SupportSpacing = distance / FEET
+                rail_type.SupportJustification = arch.RailSupportJustification.Center
+
+        if _attempt(doc, assign):
+            where = "at the posts" if layout == "posts" else "every {:.0f} mm".format(distance * 1000)
+            line = "Brackets {}, family \"{}\".".format(where, doc.GetElement(symbol).FamilyName)
+            if not seen:
+                line += " This spacing is assumed, because the scan does not show it."
+            report.append(line)
+            return
+    report.append(
+        "The handrail has no brackets, because no handrail support family is loaded that Revit accepts. Load one and "
+        "pick it under Supports in the handrail type. Spacing: {}.".format(
+            "at the posts" if layout == "posts" else "{:.0f} mm".format(distance * 1000)
+        )
+    )
+
+
+def _add_handrail(doc, railing, rail, profile, place, wall, has_posts, name, report):
     """Handrail 1 or 2 of the railing type."""
     made = _copy(doc, arch.HandRailType, name)
     if made is None:
@@ -287,6 +333,7 @@ def _add_handrail(doc, railing, rail, profile, place, wall, name, report):
     gap = rail["clearance"] if wall else abs(rail["offset"]) - rail["width"] / 2
     made.HandClearance = max(gap, 0.0) / FEET
     _plain_ends(made)
+    _supports(doc, made, rail, has_posts, report)
     setattr(railing, place + "HandrailType", made.Id)
     left = rail["offset"] > 0
     if wall:
@@ -330,14 +377,15 @@ def _make_type(doc, result, profiles, report):
 
         def on_the_wall():
             for place, rail in zip(("Primary", "Secondary"), hands):
-                _add_handrail(doc, railing, rail, profiles[id(rail)], place, wall, name, report)
-            added.append(True)
+                _add_handrail(doc, railing, rail, profiles[id(rail)], place, wall, False, name, added)
 
-        if not (_without_top(doc, railing) and _attempt(doc, on_the_wall)):
+        if _without_top(doc, railing) and _attempt(doc, on_the_wall):
+            report.extend(added)
+        else:
             # A top rail always works, and stays at the right height.
             report.append(
                 "Revit did not accept a handrail without a top rail, so the handrail is the top rail of this type. "
-                "Draw the railing line at the middle of the handrail, {:.0f} mm from the wall.".format(
+                "Draw the railing line at the middle of the handrail, {:.0f} mm from the wall. A top rail has no brackets, so place them by hand.".format(
                     (hands[0]["clearance"] + hands[0]["width"] / 2) * 1000
                 )
             )
@@ -361,14 +409,24 @@ def _make_type(doc, result, profiles, report):
     if not wall:
         for place, rail in zip(("Primary", "Secondary"), hands):
 
-            def beside():
-                _add_handrail(doc, railing, rail, profiles[id(rail)], place, None, name, report)
+            added = []
 
-            if not _attempt(doc, beside):
+            def beside():
+                _add_handrail(doc, railing, rail, profiles[id(rail)], place, None, bool(result["posts"]), name, added)
+
+            if _attempt(doc, beside):
+                report.extend(added)
+            else:
                 report.append("Revit did not accept the handrail at {:.0f} mm.".format(rail["top"] * 1000))
     for place in ("Primary", "Secondary")[len(hands):]:
         _no_handrail(railing, place)
     _place_uprights(doc, railing, result, others, report)
+    if result["low_wall"]:
+        report.append(
+            "The low wall under the railing, {:.0f} mm high, is not part of the type. Heights are from the floor.".format(
+                result["low_wall"] * 1000
+            )
+        )
     comment = railing.get_Parameter(DB.BuiltInParameter.ALL_MODEL_TYPE_COMMENTS)
     if comment is not None and not comment.IsReadOnly:
         comment.Set("From point cloud, {:.0f}% of the rail surface scanned".format(result["rails"][0]["seen"] * 100))

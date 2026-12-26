@@ -14,6 +14,7 @@ KINDS = {
     "posts": "Balustrade with posts",
     "rail": "Rail",
 }
+USUAL_SPACING = 1.0  # metres between brackets, where the scan does not show it
 FULL_PATTERN = 40  # balusters between two posts that are still set out one by one
 
 
@@ -36,12 +37,15 @@ def profile_name(rail):
     """Name of the profile family. The same size always gives the same name, except for a traced shape."""
     shape = {"round": "", "oval": "oval ", "rounded": "", "rectangle": "", "traced": "traced "}[rail["shape"]]
     edge = " R{}".format(_mm(rail["radius"])) if rail["shape"] == "rounded" else ""
-    return "Handrail {}{}{} (scan)".format(shape, size_text(rail), edge)
+    source = "assumed" if rail.get("assumed") else "scan"
+    return "Handrail {}{}{} ({})".format(shape, size_text(rail), edge, source)
 
 
 def type_name(result):
     first = result["rails"][0]
-    return "{}, {}, {} mm high (scan)".format(KINDS[result["kind"]], size_text(first), _mm(first["top"]))
+    return "{}, {}, {} mm high ({})".format(
+        KINDS[result["kind"]], size_text(first), _mm(first["top"]), "size assumed" if first.get("assumed") else "scan"
+    )
 
 
 def profile_parts(rail, lift=0.0, shortest=0.0008):
@@ -104,6 +108,8 @@ def with_height(result, top):
     """The result with the top rail at another height. The other parts move with it."""
     move = top - result["rails"][0]["top"]
     result = dict(result, rails=[dict(rail, top=rail["top"] + move) for rail in result["rails"]])
+    if result["low_wall"]:
+        result["low_wall"] += move
     return result
 
 
@@ -118,6 +124,8 @@ def tidy(result):
                 part[key] = _whole(part[key])
         if abs(part["offset"]) < 0.005:
             part["offset"] = 0.0
+        if part.get("supports") and part["supports"]["spacing"]:
+            part["supports"] = dict(part["supports"], spacing=_whole(part["supports"]["spacing"]))
         return part
 
     result["rails"] = [neat(rail) for rail in result["rails"]]
@@ -133,6 +141,16 @@ def rail_roles(result):
     hands = [rail for rail in rails if rail["role"] == "handrail"]
     others = [rail for rail in rails if rail["role"] == "rail"] + hands[2:]
     return (top[0] if top else None), hands[:2], others
+
+
+def support_layout(rail, has_posts):
+    """How the supports of a handrail repeat: ("posts", None) or ("distance", metres), and if that was seen."""
+    supports = rail["supports"]
+    if supports and supports["spacing"]:
+        return "distance", supports["spacing"], True
+    if has_posts:
+        return "posts", None, True
+    return "distance", USUAL_SPACING, False
 
 
 def bottom_rail(others):
@@ -170,12 +188,19 @@ def describe(result):
     names = {"top": "Top rail", "handrail": "Handrail", "rail": "Intermediate rail"}
     lines = [KINDS[result["kind"]]]
     for rail in result["rails"]:
-        lines.append("{}: {}, top at {} mm".format(names[rail["role"]], profile_name(rail)[9:-7], _mm(rail["top"])))
+        size = profile_name(rail)[9:].replace(" (scan)", "").replace("(assumed)", "(size assumed)")
+        lines.append("{}: {}, top at {} mm".format(names[rail["role"]], size, _mm(rail["top"])))
+        if rail["supports"]:
+            spacing = " at {} mm".format(_mm(rail["supports"]["spacing"])) if rail["supports"]["spacing"] else ""
+            lines.append("Brackets: {}{}".format(rail["supports"]["count"], spacing))
     for key, title in (("posts", "Posts"), ("balusters", "Balusters")):
         part = result[key]
         if part:
             spacing = " at {} mm".format(_mm(part["spacing"])) if part["spacing"] else ""
-            lines.append("{}: {}{}".format(title, size_text(part, "depth"), spacing))
+            size = size_text(part, "depth") + (" (size assumed)" if part.get("assumed") else "")
+            lines.append("{}: {}{}".format(title, size, spacing))
+    if result["low_wall"]:
+        lines.append("Stands on a low wall, {} mm high".format(_mm(result["low_wall"])))
     if result["kind"] == "wall":
         lines.append("Clear gap to the wall: {} mm".format(_mm(result["rails"][0]["clearance"])))
     return lines

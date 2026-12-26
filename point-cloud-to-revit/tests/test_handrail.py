@@ -4,7 +4,8 @@ import math
 import numpy as np
 import pytest
 
-from handrails import AROUND, FRONT, ROUND_42, balustrade, bar, wall_rail
+from handrails import AROUND, FRONT, ROUND_42, balcony, balustrade, bar, wall_rail
+from pc2rvt.geometry import thin
 from pc2rvt.handrail import detect_handrail, run
 from pc2rvt.section import box_outline, fit_section
 from pc2rvt_addin.railing_plan import (
@@ -13,6 +14,7 @@ from pc2rvt_addin.railing_plan import (
     profile_parts,
     rail_roles,
     set_out,
+    support_layout,
     tidy,
     type_name,
     with_height,
@@ -140,6 +142,42 @@ def test_tube_on_a_wall_seen_only_from_above():
     assert result["rails"][0]["width"] == pytest.approx(0.0424, abs=0.004)
 
 
+def test_wall_brackets_are_found():
+    for slope, scanners in ((0, FRONT), (STAIR, [(0.3, -2.2, 1.8), (1.8, -2, 2.8)])):  # 12 degrees cuts the wall in two
+        rail = detect(wall_rail(slope=slope).scan(scanners, turn=12))["rails"][0]
+        assert rail["supports"]["count"] == 3
+        assert rail["supports"]["spacing"] == pytest.approx(0.7, abs=0.01)
+        assert support_layout(rail, False) == ("distance", rail["supports"]["spacing"], True)
+
+
+def test_no_brackets_where_there_are_none():
+    scene = wall_rail()
+    scene.points, scene.normals = scene.points[:3], scene.normals[:3]
+    rail = detect(scene.scan(FRONT))["rails"][0]
+    assert rail["supports"] is None
+    assert support_layout(rail, False) == ("distance", 1.0, False)
+    assert support_layout(rail, True) == ("posts", None, True)
+
+
+def test_railing_on_a_low_wall():
+    result = detect(balcony().scan(AROUND, turn=5))
+    assert result["kind"] == "posts"
+    assert [rail["top"] for rail in result["rails"]] == pytest.approx([1.0, 0.81, 0.62], abs=0.008)
+    assert result["low_wall"] == pytest.approx(0.4, abs=0.02)
+    assert result["posts"]["count"] == 2
+
+
+def test_coarse_scan_gives_heights_and_posts_but_no_section():
+    points = thin(balcony().scan(AROUND, turn=5), 0.05)
+    result = detect(points)
+    assert [rail["top"] for rail in result["rails"]] == pytest.approx([1.0, 0.81, 0.62], abs=0.02)
+    assert all(rail["assumed"] for rail in result["rails"])
+    assert result["posts"]["count"] == 2
+    assert result["low_wall"] == pytest.approx(0.4, abs=0.08)
+    assert "assumed" in profile_name(result["rails"][0]) and "assumed" in type_name(result)
+    assert "too coarse" in result["notes"][0]
+
+
 def test_only_a_wall_is_no_handrail():
     scene = wall_rail()
     scene.points, scene.normals = scene.points[1:3], scene.normals[1:3]
@@ -161,7 +199,7 @@ def test_job_folder(tmp_path):
 
 def rail(shape, width, height, radius=0.0, outline=()):
     return {"shape": shape, "width": width, "height": height, "radius": radius, "outline": outline,
-            "role": "top", "top": 1.0, "offset": 0.001}
+            "role": "top", "top": 1.0, "offset": 0.001, "supports": None}
 
 
 @pytest.mark.parametrize(
@@ -190,7 +228,8 @@ def test_profile_is_closed_with_its_top_at_the_origin(shape):
 
 
 def test_names_and_heights():
-    result = {"kind": "rail", "rails": [rail("round", 0.0424, 0.0424)], "posts": None, "balusters": None}
+    result = {"kind": "rail", "rails": [rail("round", 0.0424, 0.0424)], "posts": None, "balusters": None,
+              "low_wall": None}
     assert profile_name(result["rails"][0]) == "Handrail round 42 mm (scan)"
     assert type_name(with_height(result, 0.95)) == "Rail, round 42 mm, 950 mm high (scan)"
     assert describe(result)[1] == "Top rail: round 42 mm, top at 1000 mm"

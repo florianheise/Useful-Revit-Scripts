@@ -38,6 +38,10 @@ def _mm(metres):
     return "%d" % round(metres * 1000)
 
 
+def _seen(part):
+    return "size assumed" if part["assumed"] else "%d%%" % round(100 * part["seen"])
+
+
 def size_text(part, across="width", other="height"):
     if part["shape"] == "round":
         return "%s mm" % _mm(part["width"])
@@ -88,10 +92,12 @@ def _side(result, points):
         part = result[name]
         if part:
             for place in part["places"]:
-                foot = 0 if part["foot"] < 0.09 else part["foot"]
+                foot = result["low_wall"] if result["low_wall"] else 0 if part["foot"] < 0.09 else part["foot"]
                 box(place - part["width"] / 2, foot, part["width"], top - foot, name)
     for rail in result["rails"]:
         box(0, rail["top"] - rail["height"], long, rail["height"], ROLES[rail["role"]])
+        for place in rail["supports"]["places"] if rail["supports"] else []:
+            box(place - 0.015, rail["top"] - rail["height"] - 0.07, 0.03, 0.07, "bracket")
     marks.append('<line x1="0" x2="%.1f" y1="%.1f" y2="%.1f" stroke="#1d2733"/>'
                  % (long * zoom, (top + 0.15) * zoom, (top + 0.15) * zoom))
     return '<svg width="%d" height="%d"><image href="data:image/png;base64,%s" width="%.1f" height="%.1f" ' \
@@ -102,13 +108,23 @@ def _side(result, points):
 def notes(result):
     """What to check, in plain words."""
     lines = []
+    if any(rail["assumed"] for rail in result["rails"]):
+        lines.append(
+            "The points are %s mm apart. That is too coarse to measure a section, so the size of the rails and posts "
+            "is assumed. Heights and spacing are measured. Use the full scan to get the profile."
+            % _mm(result["point_spacing"])
+        )
+    if result["low_wall"]:
+        lines.append("It stands on a low wall that ends about %s mm above the floor." % _mm(result["low_wall"]))
+    if result["kind"] == "wall" and not result["rails"][0]["supports"]:
+        lines.append("No wall brackets were seen in the scan.")
     if not result["floor_found"]:
         lines.append("The floor is not in the section box, so the height is assumed.")
     elif abs(result["slope"]) > 3:
         lines.append("The run rises at %.0f degrees. Heights are measured straight up from the nosings."
                      % abs(result["slope"]))
     unseen = [ROLES[r["role"]].lower() for r in result["rails"]
-              if r["shape"] != "round" and not ("bottom" in r["sides"] and "top" in r["sides"])]
+              if r["shape"] != "round" and not r["assumed"] and not ("bottom" in r["sides"] and "top" in r["sides"])]
     if unseen:
         lines.append("The underside was not scanned, so check the height of the profile of: %s." % ", ".join(unseen))
     if result["kind"] == "panel":
@@ -124,14 +140,17 @@ def write_page(path, result, pictures):
     rows = []
     for rail in result["rails"]:
         rows.append((ROLES[rail["role"]], SHAPES[rail["shape"]], size_text(rail), _mm(rail["top"]) + " mm",
-                     _mm(rail["offset"]) + " mm", "%d%%" % round(100 * rail["seen"])))
+                     _mm(rail["offset"]) + " mm", _seen(rail)))
+        if rail["supports"]:
+            spacing = " at %s mm" % _mm(rail["supports"]["spacing"]) if rail["supports"]["spacing"] else ""
+            rows.append(("Brackets (%d)%s" % (rail["supports"]["count"], spacing), "", "", "", "", ""))
     for name, title in (("posts", "Posts"), ("balusters", "Balusters")):
         part = result[name]
         if part:
             spacing = " at %s mm" % _mm(part["spacing"]) if part["spacing"] else ""
             rows.append(("%s (%d)%s" % (title, part["count"], spacing), SHAPES[part["shape"]],
                          size_text(part, "width", "depth"), "", _mm(part["offset"]) + " mm",
-                         "%d%%" % round(100 * part["seen"])))
+                         _seen(part)))
     if result["kind"] == "wall":
         rows.append(("Clear gap to the wall", "", _mm(result["rails"][0]["clearance"]) + " mm", "", "", ""))
     table = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % html.escape(cell) for cell in row) for row in rows)

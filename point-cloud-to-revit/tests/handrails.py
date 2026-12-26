@@ -109,7 +109,10 @@ def wall_rail(outline=ROUND_42, clearance=0.05, height=0.9, slope=0.0, **options
     else:
         scene.plane((0, -0.9, 0), (scene.length, 0, 0), (0, 0.9, 0))
     for x in (0.3, 1.0, 1.7):
-        scene.upright(bar(0.012), x, -clearance - half, height - lift - 0.07, height - lift - 0.02)
+        low = height - lift - 0.07
+        scene.upright(bar(0.012), x, -clearance - half, low, height - lift - 0.02)
+        for z in (-0.006, 0.006):  # the arm to the wall
+            scene.plane((x - 0.006, -clearance - half, low + slope * x + z), (0.012, 0, 0), (0, clearance + half, 0))
     return scene
 
 
@@ -134,4 +137,18 @@ def balustrade(top=None, height=1.0, slope=0.0, baluster=bar(0.016), spacing=0.1
         scene.steps(-0.7, 0.3)
     else:
         scene.plane((0, -0.7, 0), (scene.length, 0, 0), (0, 1.0, 0))
+    return scene
+
+
+def balcony(slope=0.0, wall=0.4):
+    """Three tubes between posts on a low wall, 1 m above the floor."""
+    scene = Scene(slope=slope)
+    for z in (0.979, 0.789, 0.599):
+        scene.rail(ROUND_42, 0, z)
+    for x in (0.03, scene.length - 0.03):
+        scene.upright(bar(0.05), x, 0, wall, 0.96)
+    for y in (-0.08, 0.08):
+        scene.plane((0, y, 0), (scene.length, 0, 0), (0, 0, wall))
+    scene.plane((0, -0.08, wall), (scene.length, 0, 0), (0, 0.16, 0))
+    scene.plane((0, -0.8, 0), (scene.length, 0, 0), (0, 0.72, 0))
     return scene
