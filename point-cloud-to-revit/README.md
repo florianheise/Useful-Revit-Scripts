@@ -1,6 +1,6 @@
 # Point cloud to Revit
 
-A pyRevit extension that turns a linked ReCap point cloud into native Revit floors, straight walls, doors, windows, columns, ceilings and roofs. It is a prototype for Revit 2027 and building scans.
+A pyRevit extension that turns a linked ReCap point cloud into native Revit floors, straight and curved walls, doors, windows, columns, ceilings, exterior soffits and roofs. It is a prototype for Revit 2027 and building scans.
 
 **Detect, Mark up and Create have run in Revit, but the roofs have only come out as plain solids so far.** See [What has been tested](#what-has-been-tested).
 
@@ -35,6 +35,7 @@ Each new element's Comments parameter records the measured thickness and, for wa
 - **Paint** adds to a floor, ceiling or roof, or starts a new one. Edges near a wall face are drawn onto it.
 - **Rub out** removes the walls, openings and columns you stroke across, or takes away part of a floor, ceiling or roof.
 - **Select** moves things, changes sizes and heights, or deletes them.
+- **Curves:** a curved stroke with Sketch walls gives a curved wall, and there is a tool to place one by its two ends and a point on it. Select a wall, or a side of an area, to bend it, set its radius or make it straight again.
 - There are also tools for straight walls, doors, windows, columns, holes, and areas drawn corner by corner.
 
 The page runs on your own computer and sends nothing out. Doors, windows and columns sit on the walls and levels that Detect found. A level cannot be added on the page: draw it in Revit and run Detect with your own levels.
@@ -80,7 +81,9 @@ It gives a first draft to check, not a finished model.
 - Openings hidden by curtains, blinds or furniture, and openings that reach the ceiling, can be missed. A closed garage door that is flush with the wall is taken for wall. Tall cupboards and shelves can show up as windows or doors.
 - Sizes are rounded to 10 mm. Create makes a type of that size in the family you choose. If the family has no width and height to set, it keeps its own size and the report says so.
 - **Columns:** free-standing ones from 80 mm to 1 m wide, round or rectangular, that reach what is overhead. Columns built into a wall are not separated from it. Create models each one as a solid of the scanned size in the Columns category, so no family is needed. Revit gives add-ons no way to make a true in-place family. These solids (DirectShapes) are the nearest thing to one, but Edit In-Place and Cut Geometry do not work on them. To change the size, delete the column and model it again.
-- Curved walls, curved roofs, stairs and services are not modelled.
+- **Curves:** curved walls become arc walls, with their doors and windows. Curved edges of floors, ceilings, soffits, flat roofs and scanned roof planes become true arcs. Every curve is a part of a circle, or several joined together. In traced edges, curves shorter than 1.5 m, or that turn less than 35°, are drawn straight.
+- **Exterior soffits:** flat undersides of eaves, porches and balconies next to the house become ceilings, from the wall to the edge that was scanned. Their Comments say "exterior soffit". Where only part of an eave was scanned, the soffit can be too short, so check these. A sloping soffit is not made separately: it is the underside of its roof.
+- Curved roof surfaces, such as vaults, cones and domes, are not modelled. Pitched roofs that are completed keep straight eaves. Stairs and services are not modelled either.
 - Floors are flat. Voids of 1.5 m² or more are kept on upper storeys. The lowest storey is filled in, so an opening to a cellar is not cut.
 - Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
@@ -101,10 +104,11 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 ## What has been tested
 
 - **Detection:** made-up two-storey buildings with noise, furniture, doors, windows, a stair void, a garden, a sunken garage, rooms with different floor and ceiling heights, and gable, hipped, flat and raked roofs. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density. In a building with four windows, three doors, two columns, a cupboard and a picture, it found exactly the openings and columns that are there, within 30 mm. Ceilings came out within 10 mm in height, including a bulkhead and a stair void. A hip roof of which less than half was scanned, and a gable roof scanned from one side, were completed with every corner within 120 mm.
+- **Curves:** a made-up house with a half-round end, a curved partition, a curved window, a door on an arc and a soffit all round, at two rotations. Radii came out within 30 mm and wall thickness within 10 mm.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
-- **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
+- **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating, curves included, were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. It is corrected, but the corrected version has not been run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
-- **Not confirmed in Revit:** Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
+- **Not confirmed in Revit:** curved walls and edges, exterior soffits, Save example, roofs as real Revit roofs, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.
