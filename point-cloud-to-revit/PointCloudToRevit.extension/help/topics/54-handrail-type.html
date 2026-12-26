@@ -1,0 +1,24 @@
+<!--
+title: Handrail type
+group: Tools
+buttons: Types.panel/Handrail type.pushbutton
+-->
+<p>Makes a railing type, with its profiles, from one handrail in the scan. It does not place a railing.</p>
+<p class="untested">New: this button has not been run in Revit yet.</p>
+<ol class="steps">
+<li>Open a 3D view and set its section box tightly around a straight piece of the handrail, 1 to 6 m long. Include the floor or the stair under it, and the wall if it is fixed to one. Leave out landings, corners and other railings.
+<figure class="drawing"><img src="images/box-handrail.svg" alt="A straight piece of a balustrade and the floor under it inside a dashed box"></figure></li>
+<li>Click <b>Handrail type</b>. The section it found opens in your browser, over the scanned points.</li>
+<li>If the floor is not in the box, enter the height of the handrail.</li>
+<li>Check the section and the kind of handrail, then confirm.</li>
+<li>Draw a railing in Revit with the new type.</li>
+</ol>
+<h2>What to look out for</h2>
+<ul>
+<li>The scan seldom shows the underside of a rail. The preview says how much was seen. Measure on site if the size matters.</li>
+<li>If the points are more than 15 mm apart, the section cannot be measured. It then takes 42 mm for rails and 50 mm for posts, and says so.</li>
+<li>Glass is often missing from a scan, so a glass balustrade can come out as posts or rails only.</li>
+<li>Wall brackets need a handrail support family that is loaded in the model. Their spacing is scanned, their shape is not.</li>
+<li>End caps, bends and twisted balusters are not made.</li>
+</ul>
+<p>If Revit's template <b>Metric Profile-Rail.rft</b> is not found, you are asked for it.</p>
