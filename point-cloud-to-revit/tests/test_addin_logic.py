@@ -5,6 +5,7 @@ import pytest
 from pc2rvt_addin.plan import (
     clean_loop,
     column_outline,
+    decimals,
     fraction_inside,
     height_groups,
     nearest,
@@ -103,3 +104,12 @@ def test_unused_name():
 def test_wall_types_are_named_after_their_thickness():
     assert wall_type_name(round_size(0.1124)) == "Existing 110 mm"
     assert wall_type_name(round_size(0.2876)) == "Existing 290 mm"
+
+
+def test_whole_numbers_from_the_browser_become_decimals():
+    # IronPython 2.7 cannot format 1 with two decimals.
+    data = {"walls": [{"confidence": 1, "start": [0, 2.5], "under_roof": [0, 3], "thickness_measured": True}], "engine": "1"}
+    wall = decimals(data)["walls"][0]
+    assert [type(v) for v in [wall["confidence"]] + wall["start"]] == [float] * 3
+    assert [type(v) for v in wall["under_roof"]] == [int] * 2
+    assert wall["thickness_measured"] is True and decimals(data)["engine"] == "1"

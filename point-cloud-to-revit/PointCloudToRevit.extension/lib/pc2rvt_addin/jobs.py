@@ -11,6 +11,8 @@ clr.AddReference("System.Diagnostics.Process")
 from System.Diagnostics import Process, ProcessStartInfo  # noqa: E402
 from System.IO import Directory  # noqa: E402
 
+from .plan import decimals  # noqa: E402
+
 HOME = os.path.join(os.environ["LOCALAPPDATA"], "PointCloudToRevit")
 JOBS = os.path.join(HOME, "jobs")
 PYTHON = os.path.join(HOME, "venv", "Scripts", "python.exe")
@@ -68,7 +70,7 @@ def latest_result(document_key, corrected=True):
             if read_json(os.path.join(folder, "job.json")).get("document") == document_key:
                 edited = os.path.join(folder, "edited.json")
                 if corrected and os.path.isfile(edited):
-                    return folder, dict(read_json(edited), edited=True)
+                    return folder, dict(decimals(read_json(edited)), edited=True)
                 return folder, read_json(result)
     return None
 
