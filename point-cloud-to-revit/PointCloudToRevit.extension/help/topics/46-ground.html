@@ -1,0 +1,26 @@
+<!--
+title: Ground
+group: Tools
+buttons: Site.panel/Ground.pushbutton
+-->
+<p>Finds the ground in the scan and creates a toposolid that follows it.</p>
+<p class="untested">New: this button has not been run in Revit yet.</p>
+<ol class="steps">
+<li>Open a 3D view and set the section box around the site. Take in the ground and the lowest storey up to its ceiling.</li>
+<li>Click <b>Ground</b>. A plan with contours opens in your browser. Check it: the building is dark grey, and ground that was not scanned is light grey.</li>
+<li>In Revit, choose a toposolid type and click <b>Create</b>. If the plan is wrong, close the list instead.</li>
+</ol>
+<p>One undo removes the ground again. A second run does not replace the first toposolid, so delete that one first.</p>
+<h2>What you get</h2>
+<ul>
+<li>Rooms, roofs, cars, trees and bushes are left out. The gaps are filled from the ground around them.</li>
+<li>Under the building the ground is assumed, and stays at least 300 mm below the scanned floors.</li>
+<li>Slopes, steps and terraces are kept. Retaining walls are not made.</li>
+<li>The edge follows the scan or the section box, not the property boundary.</li>
+</ul>
+<h2>For a good result</h2>
+<ul>
+<li>Run <a href="#detect">Detect</a> first if the building is in the scan. Its floors then show exactly where the building is.</li>
+<li>Large decks look like raised ground in a scan. Correct them by hand.</li>
+<li>Dense shrubs and hedges can hide the ground. Check the heights there.</li>
+</ul>
