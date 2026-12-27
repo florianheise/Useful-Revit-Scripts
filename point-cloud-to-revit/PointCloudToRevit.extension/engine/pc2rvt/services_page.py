@@ -25,7 +25,7 @@ Pictures of an item show the scan in colour, if it has any, and how far things s
 %s%s%s"""
 
 
-def _png(image):
+def png_bytes(image):
     """Encode a height x width x 3 uint8 array as a PNG."""
     height, width, _ = image.shape
     rows = np.hstack([np.zeros((height, 1), np.uint8), image.reshape(height, -1)]).tobytes()
@@ -36,7 +36,11 @@ def _png(image):
         (b"IEND", b""),
     ):
         out += struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    return "data:image/png;base64," + base64.b64encode(out).decode()
+    return out
+
+
+def _png(image):
+    return "data:image/png;base64," + base64.b64encode(png_bytes(image)).decode()
 
 
 def crop(relief, middle, half, turn):

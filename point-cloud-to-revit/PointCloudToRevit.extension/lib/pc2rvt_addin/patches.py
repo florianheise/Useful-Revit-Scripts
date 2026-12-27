@@ -1,4 +1,4 @@
-"""Reads small parts of a point cloud closely, with colour, for lights, switches and outlets."""
+"""Reads small parts of a point cloud closely, with colour, for fittings and finishes."""
 from __future__ import division
 
 import os
@@ -34,6 +34,9 @@ def _frame(patch):
     frame = DB.Transform.Identity
     x, y, z = patch["origin"]
     frame.Origin = DB.XYZ(x / FEET, y / FEET, z / FEET)
+    if "axes" in patch:  # a face that can slope
+        frame.BasisX, frame.BasisY, frame.BasisZ = [DB.XYZ(*axis) for axis in patch["axes"]]
+        return frame
     frame.BasisX = DB.XYZ(patch["along"][0], patch["along"][1], 0)
     frame.BasisY = DB.XYZ(patch["across"][0], patch["across"][1], 0)
     frame.BasisZ = DB.XYZ.BasisZ
@@ -96,7 +99,7 @@ def read_patches(cloud, patches, folder, progress):
     finally:
         stream.Close()
     if not written:
-        raise ValueError("No points were found along the walls and ceilings of the last Detect.")
+        raise ValueError("No points were found along the walls, floors and ceilings.")
     x, y, z, origin = transform.BasisX, transform.BasisY, transform.BasisZ, transform.Origin
     return [[getattr(v, axis) * FEET for v in (x, y, z, origin)] for axis in ("X", "Y", "Z")]
 
