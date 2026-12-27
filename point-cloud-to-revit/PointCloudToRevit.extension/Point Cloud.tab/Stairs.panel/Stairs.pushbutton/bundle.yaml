@@ -1,0 +1,2 @@
+title: Stairs
+tooltip: Finds stairs in the point cloud, with their risers, winders, curves and landings, shows them in plan and section, and creates Revit stairs of the type you choose. The view's section box limits where it looks.
