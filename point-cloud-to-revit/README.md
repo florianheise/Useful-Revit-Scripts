@@ -63,6 +63,24 @@ One undo removes them all. Running it again leaves out what is there already.
 - Plates behind furniture, on curved walls, on tiles with deep joints, or touching a door frame are missed.
 - The families are plain solids of the right size, without symbols for electrical plans or a light source.
 
+## Paint the model with the scanned finishes
+
+**Scanned finishes** reads the colours of the scan on the walls, floors, ceilings, roofs and columns of the model, makes a material for each finish and paints the faces with it.
+
+1. Run **Create** first, or use elements that you drew yourself on the scan. Select some, or set a section box in a 3D view, to do only a part. Try one room first.
+2. Click **Scanned finishes**. A page opens in your browser with every finish and the faces that have it.
+3. Check the names, colours and patterns, and which faces to paint. Type the name of a material that is in the model already to use that one unchanged. **This is white** corrects all colours for the light in the scan. The page saves as you go.
+4. In Revit, click **Paint the model**. One undo takes it all out again.
+
+- **The scan needs colour** from the photos of the scanner.
+- **Names are guesses:** bricks, blocks, tiles, ceiling grids, boards, cladding, corrugated metal and roof tiles are told from the steps of their pattern, and timber and carpet from colour and grain. No AI service or texture library is used.
+- **What the materials hold:** the colour and a model pattern with the scanned steps for shaded views, and for patterned faces and floors a picture from the scan for realistic views. Things on the wall and changes in the light are taken out of the picture. The pictures are kept in `%LOCALAPPDATA%\PointCloudToRevit\textures`, which has to be copied along if the model is opened on another computer.
+- **Types stay as they are.** Paint lies on the faces only. Revit does not paint the plain solids that stand for columns and for some roofs, so those are made again with the material in them. A round column gets one material.
+- **One finish for each face.** Revit has no call that splits a face. Where a second colour covers 15% or more, the page says so. Use **Split Face** by hand and read the scan again: each part is then a face of its own.
+- Faces with paint that this add-on did not make are listed, but not ticked. Faces that were hardly scanned, or on which no colour covers 60%, are not ticked either.
+- Patterns at an angle to the walls, or with steps over about 600 mm, are not found. Stacked walls, curtain walls, reveals, doors and windows are left out.
+- Colours come from photos in the light of the day of the scan. They are not good enough to match paint.
+
 ## Correct the plan
 
 **Mark up** opens the plan in your browser, over a picture of the scan. Use a mouse, a pen or a finger. It saves as you go, and **Undo** takes any step back. The original result is kept.
@@ -163,7 +181,7 @@ It gives a first draft to check, not a finished model.
 | Part | Runs in | Does |
 | --- | --- | --- |
 | `PointCloudToRevit.extension/lib` | Revit, through pyRevit | Reads points in tiles, creates elements and families |
-| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns, ceilings and roofs, draws the preview, runs the mark-up page, finds lights, switches and outlets, measures single doors |
+| `PointCloudToRevit.extension/engine` | Its own Python | Finds floors, walls, openings, columns, ceilings and roofs, draws the preview, runs the mark-up page, finds lights, switches and outlets, measures single doors, finds finishes and runs the page to check them |
 
 Revit limits how many points it returns per request, and returns an arbitrary subset if more would match. The add-on asks for 500,000 at a time. Any tile that comes back full is halved and read again, so no points are silently lost.
 
@@ -180,9 +198,10 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. After it was corrected, a second run made 140 walls, 31 ceilings and soffits and 21 roofs, and none of the roofs had to be made in another way. One roof stopped short of its ridge there. That is corrected too, but not run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Door type:** simulated scans of doors, closed, open at 15 to 135 degrees, double, glazed, and seen from one or both sides. Width and height came out within 10 mm, except up to 30 mm in width where the open leaf hid the wall. On four doors of the school in the 3DSES dataset, three seen from the corridor and one from its office, the widths were 932 to 952 mm and the heights 2052 to 2056 mm. Hinge sides were right by eye. There is no tape measure to compare with. Making the family was run in IronPython 2.7 and 3.4 with a stand-in for Revit that keeps the constraints.
 - **Lights and power:** a made-up room with a switch, two outlets and six things on the ceiling, with points every 4 to 7 mm and up to 3 mm of noise. All were found, and the sizes of the plates came out within 15 mm. It was also run on eight scans of the school in the 3DSES dataset, which were used to tune it, so another building can give worse results. It marked 21 lights as sure, and all of them are lights. It missed at least three that were scanned thinly. All three labelled switches were found, one of them as doubtful. Outlets were found at one of seven labelled places. The other six are sunk into the wall, partly hidden or hit by only a few hundred points. French plates are smaller than Australian ones. The button was run from start to end in IronPython 2.7 and 3.4 with a stand-in for Revit.
+- **Scanned finishes:** made-up faces with paint, bricks, tiles, floor boards, weatherboards and corrugated metal, with a point every 4 mm. Colours came out within 5 of 255, and the steps of bricks, tiles, weatherboards and metal within 5 mm. Floor boards of 130 mm were found in about four of five tries, and otherwise as two to five boards together. On two rooms of the school in the 3DSES dataset it found the 600 mm grid of the ceilings and a grey carpet, and put the painted walls of each room into one finish. There is no brick, tile or timber in those rooms to try. The page was driven in a browser. The button was run from start to end in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
 - **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The roof built from traced lines had the same ridge height as before, within 20 mm. The automatic layout was run on eight houses in an open aerial photo of Auckland (LINZ, CC BY 4.0) with made-up walls: on seven it kept the right layout it was given, and on the eighth it found the gables that were missing from it. Where a step in the roof was left out of the walls, it stayed missing. With the scan of the real house and one real picture, it gave two separate pyramid roofs with low roofs beside them, as the picture shows, also when the picture was up to 600 mm out of place.
 - **Survey drawing:** made-up drawings, some up to 800 mm out of place and turned with the building. On the scan of the real house, with a made-up outline 700 mm out of place, it was put back within 10 mm. Reading a drawing was run with a stand-in for Revit. No real survey has been tried.
-- **Not confirmed in Revit:** Lights and power, Door type, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
+- **Not confirmed in Revit:** Scanned finishes, Lights and power, Door type, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.
