@@ -1,0 +1,31 @@
+<!--
+title: Gutters and flashings
+group: Tools
+buttons: Roof.panel/Gutters and flashings.pushbutton
+-->
+<p>Looks in the scan along the edges of the roofs in the model for gutters, barges and flashings, draws their profiles and adds them to the roofs.</p>
+<p class="untested">New: this button has not been run in Revit yet. Try it in a copy of your model first.</p>
+<ol class="steps">
+<li>Have the roofs in the model first, from <a href="#create">Create</a> or drawn by you. To work on some of them only, select these.</li>
+<li>Click <b>Gutters and flashings</b>. It reads the scan in a narrow strip along every roof edge, so you need no section box.</li>
+<li>A page opens in your browser with a plan of the roof edges and each profile drawn over the scanned points. A dashed line means assumed.</li>
+<li>In Revit, tick what to create. What was measured and what is assumed are listed separately.</li>
+</ol>
+<p>Gutters are made with Revit's gutter tool. Revit has no tool for barges and flashings, so they are made with its fascia tool and show up as fascias in schedules. The type name says what each one is. One undo removes them all. If you run it again, it offers to replace what it made before.</p>
+<h2>What goes where</h2>
+<ul>
+<li><b>Low edges</b> get a gutter: quad, half round, square or ogee, whichever fits the scan best. An edge that the scan clearly shows without a gutter gets none.</li>
+<li><b>Raked edges</b> get a barge board, or a barge capping if the scan shows a leg over the roof.</li>
+<li><b>Edges against a higher wall</b> get an apron or side wall flashing.</li>
+<li><b>Ridges, hips and valleys</b> get a capping or a valley flashing.</li>
+</ul>
+<h2>What to look out for</h2>
+<ul>
+<li>Sizes need points no more than about 10 mm apart at the roof edge. In a coarser scan the sizes are assumed.</li>
+<li>Assumed sizes are a 115 x 90 mm quad gutter, a 190 x 25 mm barge board, wall flashings 150 mm over the roof and 100 mm up the wall, 150 mm legs on cappings and 200 mm on valleys. If other edges were measured, their gutter or barge is used instead.</li>
+<li>Flashings are thin sheet and often do not show in a scan. Valleys are always assumed, because they lie under the roofing.</li>
+<li>Sheet metal is drawn 2 mm thick, because Revit refuses lines shorter than 0.8 mm. The thickness of a barge board is always assumed.</li>
+<li>Each piece goes on the edge of the roof in the model. If the scan shows it more than 30 mm further in or out, the page says so, and the roof edge should move.</li>
+<li>Box gutters, parapet cappings, step flashings in brickwork, downpipes, eaves fascias, and stop ends are not made.</li>
+</ul>
+<p>If Revit's template <b>Metric Profile-Hosted.rft</b> is not found, you are asked for it.</p>
