@@ -1,0 +1,22 @@
+<!--
+title: Create
+group: Tools
+buttons: Convert.panel/Create.pushbutton
+-->
+<p>Makes Revit elements from the latest Detect, with your corrections if you made any. One undo removes them all.</p>
+<h2>What it asks</h2>
+<ul>
+<li><b>Walls to create.</b> All of them, or only those above a confidence. You are not asked if you have marked up the plan.</li>
+<li><b>Types</b> for floors, doors, windows, ceilings and roofs. For doors and windows you can also cut plain openings or leave them out.</li>
+<li><b>Columns.</b> Create them or leave them out.</li>
+<li><b>Levels.</b> Make one at each scanned floor, or use the nearest one you have with an offset. Roofs can get their own levels.</li>
+</ul>
+<h2>What you get</h2>
+<ul>
+<li><b>Walls</b> get types named after their thickness, such as <b>Existing 110 mm</b>, in steps of 10 mm. Their material is called <b>Finish</b>. The phase is not set.</li>
+<li><b>Doors and windows</b> get a type for each size, in the family you choose. Which way a door swings is not known, so check it.</li>
+<li><b>Columns</b> are solids of the scanned size. To change one, delete it and model it again.</li>
+<li><b>Comments</b> of each element give the measured thickness and, for walls, the confidence. "Assumed" marks what was hardly scanned.</li>
+</ul>
+<p>If Revit refuses a roof, Create makes it in a simpler way and the report says so. Walls that could not be attached to their roof are listed, so you can attach them by hand.</p>
+<p>The report is also saved in the <a href="#jobs">jobs folder</a>.</p>

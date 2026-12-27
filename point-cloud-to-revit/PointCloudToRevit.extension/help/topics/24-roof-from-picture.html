@@ -1,0 +1,23 @@
+<!--
+title: Get the roof right with an aerial picture
+group: Tutorials
+-->
+<p>Use this if the scan shows little of the roof. A picture from above tells the add-on what kind of roof it is. The walls and the scan still give all measures. Detect must have found at least one pitched roof.</p>
+<p class="untested">Not confirmed in Revit yet: roofs that were laid out from a picture or from lines you traced. Check them closely.</p>
+<ol class="steps">
+<li>Copy a picture of the roof taken from straight above. Check that you may use it. Google's terms, for example, forbid making 3D models from its imagery.</li>
+<li>Click <b>Mark up</b>, then <b>Roofs</b>.
+<figure><img src="images/roofs.jpg" alt="The Roofs page with four roof planes and the Aerial picture panel on the right"><figcaption>The Roofs page of a made-up example building.</figcaption></figure></li>
+<li>Paste the picture with <b>Ctrl+V</b>, or click <b>Choose a picture</b>.</li>
+<li><b>Line it up.</b> Click a roof corner in the picture, then the same corner on the scan. Do the same with a second corner, as far from the first as you can. Gutters work better than ridges.</li>
+<li>Wait up to a minute while the roof is laid out. If the roof that was there looks more like the picture, it stays.</li>
+<li>Check the roof. <b>Undo</b> brings the old one back.</li>
+<li>Click <b>Create</b> in Revit.</li>
+</ol>
+<h2>Draw the roof yourself</h2>
+<ol class="steps">
+<li>In <b>Roofs</b>, choose <b>Roof lines</b>.</li>
+<li>Trace every edge: gutters, ridges, hips and valleys. Click from corner to corner, and press <b>Esc</b> to start somewhere else.</li>
+<li>Click <b>Build roof</b>. Pitch and heights come from the scan. If it says that line ends lead nowhere, join them to another line and build again.</li>
+</ol>
+<p>The parts between separate pitched roofs get a low roof at 3°, which the scan does not show. Check its height and fall.</p>

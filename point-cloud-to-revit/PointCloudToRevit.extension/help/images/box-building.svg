@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-263 -153 582 415" stroke-linejoin="round" stroke-linecap="round">
+<title>A house inside a section box, with some ground around it</title>
+<path d="M-13.9 -72.0L304.8 112.0L69.3 248.0L-249.4 64.0Z" fill="#e3e7ea" stroke="#aab4bf" stroke-width="1.2"/>
+<path d="M0.0 -16.0L205.1 102.4" fill="none" stroke="#b85200" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M0.0 -16.0L-149.6 70.4" fill="none" stroke="#b85200" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M0.0 -16.0L0.0 -139.2" fill="none" stroke="#b85200" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M-110.9 64.0L55.4 160.0L55.4 113.6L-110.9 17.6Z" fill="#eef1f4" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M166.3 96.0L55.4 160.0L55.4 113.6L166.3 49.6Z" fill="#d5dbe1" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M0.0 -46.4L166.3 49.6L55.4 113.6L-110.9 17.6Z" fill="#fafbfc" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M-90.1 61.6L-65.1 76.0L-65.1 56.8L-90.1 42.4Z" fill="#c9eef7" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M-41.6 104.0L-29.1 111.2L-29.1 77.6L-41.6 70.4Z" fill="#fff" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M0.0 113.6L33.3 132.8L33.3 113.6L0.0 94.4Z" fill="#c9eef7" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M-127.5 19.2L55.4 124.8L55.4 -3.2L0.0 -35.2Z" fill="#e9c9ae" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M182.9 51.2L55.4 124.8L55.4 -3.2Z" fill="#d9b08d" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M0.0 -54.4L-127.5 19.2L0.0 -35.2Z" fill="#f1dcca" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M0.0 -54.4L182.9 51.2L55.4 -3.2L0.0 -35.2Z" fill="#f5e6d8" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M-149.6 70.4L55.4 188.8L55.4 65.6L-149.6 -52.8Z" fill="none" stroke="#FC7D13" stroke-width="2.6" stroke-dasharray="9 5"/>
+<path d="M55.4 188.8L205.1 102.4L205.1 -20.8L55.4 65.6" fill="none" stroke="#FC7D13" stroke-width="2.6" stroke-dasharray="9 5"/>
+<path d="M-149.6 -52.8L0.0 -139.2L205.1 -20.8" fill="none" stroke="#FC7D13" stroke-width="2.6" stroke-dasharray="9 5"/>
+</svg>

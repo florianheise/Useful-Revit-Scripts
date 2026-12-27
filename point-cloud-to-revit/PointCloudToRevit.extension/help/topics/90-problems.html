@@ -1,0 +1,19 @@
+<!--
+title: If something goes wrong
+group: Problems
+-->
+<table>
+<tr><th>What you see</th><th>What to do</th></tr>
+<tr><td>The detection engine is not installed yet</td><td>Install 64-bit Python 3.10 or later. Then run <b>install_engine.bat</b> in the add-on's folder, once on each computer.</td></tr>
+<tr><td>Link a ReCap point cloud into this model first</td><td>Link the scan with <b>Insert &gt; Point Cloud</b>. It must be in this model, not in another linked Revit file.</td></tr>
+<tr><td>This view has no active section box</td><td>Cancel, open the 3D view with your section box and click again. Going on reads the whole scan, which can take long.</td></tr>
+<tr><td>Run Detect on this model first</td><td>Run Detect. If you already did, the model was probably renamed or saved elsewhere since. Results belong to the name and place of the file, so run Detect again.</td></tr>
+<tr><td>The add-on has been updated. Run Detect again first</td><td>Run Detect again. Corrections from before the update are not carried over.</td></tr>
+<tr><td>The section box is too long for a type button</td><td>Drag it in until it holds only that one object.</td></tr>
+<tr><td>Not saved, or Connection lost, in Mark up</td><td>Leave the page open and click <b>Mark up</b> in Revit again.</td></tr>
+<tr><td>Many walls are missing</td><td>Check that the section box holds both the floor and the ceiling. Add the rest in <a href="#correct-the-plan">Mark up</a>.</td></tr>
+<tr><td>Everything is there twice</td><td>Create was run twice. Undo one of them.</td></tr>
+<tr><td>A roof cannot be edited like a roof</td><td>Revit refused it, so it was made as a plain solid. The report says why. Delete it and draw that roof by hand.</td></tr>
+</table>
+<h2>Report a problem</h2>
+<p>Click <b>Jobs folder</b> and open the newest folder. The file <b>create-report</b> says what went wrong. Together with <b>result.json</b> and <b>preview.html</b> it is usually enough to find the cause. The folder also holds a thinned copy of the scan, so share it only with people who may see the building.</p>
