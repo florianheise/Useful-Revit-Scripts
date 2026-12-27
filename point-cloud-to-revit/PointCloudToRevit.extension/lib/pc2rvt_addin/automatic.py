@@ -2,7 +2,8 @@
 """Runs all the tools one after another without asking, for the Automatic button.
 
 Each step does what its own button does, with the choices that the button would ask for made here:
-only what is likely is made, and types are the defaults of the model.
+types are the defaults of the model, and only what is likely is made, unless the user wants the
+doubtful finds as well.
 """
 from __future__ import division
 
@@ -22,7 +23,7 @@ from pc2rvt_addin import (
 )
 from pc2rvt_addin import cloud as reader
 from pc2rvt_addin.auto_plan import (
-    STEPS, Cancelled, Outcome, as_text, choose_layers, choose_survey, counted, likely, make_page, run_steps,
+    LIKELY, STEPS, Cancelled, Outcome, as_text, choose_layers, choose_survey, counted, likely, make_page, run_steps,
 )
 from pc2rvt_addin.closeup import look_closely
 from pc2rvt_addin.families import find_template
@@ -134,12 +135,13 @@ def _trim_template(app):
 class Conversion(object):
     """One run. Its methods named after the steps do them, and each adds to the outcome that it is given."""
 
-    def __init__(self, doc, app, cloud, view, own_levels=False, reuse=None, trees=None):
+    def __init__(self, doc, app, cloud, view, own_levels=False, reuse=None, trees=None, doubtful=False):
         """own_levels keeps to the levels of the model. reuse is a (folder, result) to go on from instead
-        of running Detect. trees is the namespace of the tree finder."""
+        of running Detect. trees is the namespace of the tree finder. With doubtful,
+        what is not certain is made too."""
         self.doc, self.app, self.cloud, self.view = doc, app, cloud, view
         self.key = doc.PathName or doc.Title
-        self.own_levels, self.trees_library = own_levels, trees
+        self.own_levels, self.trees_library, self.doubtful = own_levels, trees, doubtful
         self.folder, self.result, self.doubts = None, None, None
         self.points = None  # (path, transform) of the points of Detect, until the stairs have been found
         self.detection_failed = None
@@ -154,7 +156,8 @@ class Conversion(object):
         self.folder, result = folder, decimals(result)
         self.edited = result.get("edited", False)
         # What the user has corrected is right, however doubtful it looked to Detect.
-        self.result, self.doubts = (result, None) if self.edited else likely(result)
+        sure, self.doubts = (result, None) if self.edited else likely(result)
+        self.result = result if self.doubtful else sure
 
     def _reading(self, title, read):
         """read(progress) under a progress bar. Raises Cancelled if the user stops it."""
@@ -272,8 +275,12 @@ class Conversion(object):
             {"door": inserts.PLAIN, "window": inserts.PLAIN}, True, ceiling, not self.result["levels_given"],
         )
         outcome.lines += report
-        if self.doubts:
-            outcome.lines.append(self.doubts)
+        if self.doubts and self.doubtful:
+            outcome.checks.append(
+                "Made although doubtful: {}. Their Comments give a confidence under {}.".format(self.doubts, LIKELY)
+            )
+        elif self.doubts:
+            outcome.lines.append("Left out as doubtful: {}.".format(self.doubts))
         outcome.lines += [w for w in self.result.get("warnings", ())]
         if self.quiet and self.quiet.messages:
             outcome.checks.append("Revit objected to some elements and changed or deleted them: " + " ".join(sorted(set(self.quiet.messages))))
@@ -304,6 +311,12 @@ class Conversion(object):
             if os.path.isfile(os.path.join(self.folder, old)):
                 os.remove(os.path.join(self.folder, old))
         checklist = make_checklist(self.result, items, looks)
+        unsure = sum(not item["use"] for item in checklist["items"])
+        if self.doubtful:
+            twins = set(item["id"] for item in items if item["twin"])  # the same opening, seen from another wall
+            for item in checklist["items"]:
+                item["use"] = item["id"] not in twins
+            unsure -= len(twins)
         jobs.write_json(os.path.join(self.folder, "checklist.json"), checklist)
 
         places, kept = [], 0
@@ -324,8 +337,12 @@ class Conversion(object):
         outcome.lines += report
         if kept:
             outcome.lines.append("{} in the model from an earlier run stayed as they are.".format(counted(kept, "door or window", "doors and windows")))
-        unsure = sum(not item["use"] for item in checklist["items"])
-        if unsure:
+        if unsure and self.doubtful:
+            outcome.checks.append(
+                "The close look did not confirm {}, placed all the same. Their Comments say "
+                "\"not measured closely\".".format(counted(unsure, "opening"))
+            )
+        elif unsure:
             outcome.checks.append(
                 "The close look did not confirm {}. No family was made for these. Where Create cut a plain opening, "
                 "it is still there. To go through them, click Doors and windows, then Open the list again.".format(
@@ -371,7 +388,7 @@ class Conversion(object):
             raise ValueError("The scan of the latest detection is missing. Run Detect again first.")
         jobs.run_engine(self.folder, module="pc2rvt.joinery")
         found = decimals(jobs.read_json(os.path.join(self.folder, "joinery.json")))
-        units = [unit for unit in found["units"] if unit["sure"]]
+        units = [unit for unit in found["units"] if unit["sure"] or self.doubtful]
         if found["units"]:
             outcome.pages.append(("Joinery", os.path.join(self.folder, "joinery.html")))
         if units:
@@ -383,11 +400,14 @@ class Conversion(object):
             outcome.checks.append("Loose furniture can look like built-in joinery. Delete what is not fixed.")
         else:
             outcome.lines.append("No fixed joinery was found that is clear enough.")
-        self._doubtful(outcome, len(found["units"]) - len(units), "All joinery")
+        self._doubts(outcome, sum(not unit["sure"] for unit in found["units"]), "All joinery")
         jobs.write_report(self.folder, outcome.lines)
 
-    def _doubtful(self, outcome, count, button):
-        if count:
+    def _doubts(self, outcome, count, button):
+        if count and self.doubtful:
+            outcome.checks.append("{} doubtful. Delete what is wrong. The confidence is in the Comments.".format(
+                counted(count, "of the finds is", "of the finds are")))
+        elif count:
             outcome.checks.append("{} not made. Click {} to choose among them.".format(
                 counted(count, "doubtful one was", "doubtful ones were"), button))
 
@@ -417,7 +437,7 @@ class Conversion(object):
                 os.remove(points)
         answer = jobs.read_json(os.path.join(folder, "found.json"))
         outcome.pages.append(("Lights, switches and outlets", os.path.join(folder, "services.html")))
-        items = [item for item in answer["items"] if item["sure"]]
+        items = [item for item in answer["items"] if item["sure"] or self.doubtful]
         if items:
             template = find_template(self.app, fittings.TEMPLATES)
             if not template:
@@ -427,7 +447,7 @@ class Conversion(object):
         else:
             outcome.lines.append("No lights, switches or outlets were found that are clear enough.")
         outcome.lines += answer["notes"]
-        self._doubtful(outcome, len(answer["items"]) - len(items), "Lights and power")
+        self._doubts(outcome, sum(not item["sure"] for item in answer["items"]), "Lights and power")
         jobs.write_report(folder, outcome.lines)
 
     def trim(self, outcome):
@@ -496,13 +516,13 @@ class Conversion(object):
         section = self.view.GetSectionBox() if self.cropped else None
         found = self._reading(
             "Finding trees",
-            lambda progress: self.trees_library.AutomaticTrees.Run(self.doc, self.cloud, section, progress),
+            lambda progress: self.trees_library.AutomaticTrees.Run(self.doc, self.cloud, section, self.doubtful, progress),
         )
         placed, known, doubtful = list(found)
         outcome.lines.append("Placed {}.".format(counted(placed, "tree")))
         if known:
             outcome.lines.append("{} in the model already.".format(counted(known, "other was", "others were")))
-        self._doubtful(outcome, doubtful, "Find trees")
+        self._doubts(outcome, doubtful, "Find trees")
 
     def finishes(self, outcome):
         colours, blue_first = colours_of(self.doc, self.cloud)
@@ -540,6 +560,15 @@ class Conversion(object):
             if os.path.isfile(points):
                 os.remove(points)
         checked = decimals(jobs.read_json(os.path.join(folder, "finish-list.json")))
+        if self.doubtful:
+            # Paint that somebody else put there stays, however clear the finish is.
+            painted = set(surface["id"] for surface in surfaces if surface["painted"])
+            unclear = [face for face in checked["faces"] if not face["use"] and face["id"] not in painted]
+            for face in unclear:
+                face["use"] = True
+            if unclear:
+                jobs.write_json(os.path.join(folder, "finish-checked.json"), checked)
+                outcome.checks.append("Painted although unclear: {}.".format(", ".join(face["label"] for face in unclear)))
         left = sum(not face["use"] for face in checked["faces"])
         if left < len(checked["faces"]):
             outcome.lines += finishes.paint_all(self.doc, folder, checked, decimals(surfaces), TEXTURES)
@@ -547,7 +576,7 @@ class Conversion(object):
             outcome.lines.append("No face shows its finish clearly enough.")
         outcome.checks.append(
             "The names of the materials are guesses{}. To correct them, click Scanned finishes, then Open the list again.".format(
-                ", and {} not painted".format(counted(left, "unclear face was", "unclear faces were")) if left else "")
+                ", and {} not painted".format(counted(left, "face was", "faces were")) if left else "")
         )
         jobs.write_report(folder, outcome.lines)
 

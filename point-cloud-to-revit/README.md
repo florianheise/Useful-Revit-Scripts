@@ -38,7 +38,8 @@ Each new element's Comments parameter records the measured thickness and, for wa
 
 It runs in this order: walls, floors, ceilings, columns and roofs, then doors and windows, stairs, fixed joinery, lights and power, gutters and flashings, ground, trees, and scanned finishes. If one step fails, the others go on. What you would otherwise be asked is decided like this:
 
-- **Doubtful finds are left out:** walls, doors, windows and columns with a confidence under 0.5, low-confidence trees, and everything that starts unticked in the lists of the other buttons. The report says how many, and which button brings them back.
+- **Doubtful finds are left out** unless you want them: walls, doors, windows and columns with a confidence under 0.5, low-confidence trees, and everything that starts unticked in the lists of the other buttons. The report says how many, and which button brings them back.
+- **To include them,** tick the option **make doubtful finds too**. It covers walls, columns, doors, windows, joinery, lights, plates, trees and unclear finishes. Expect false ones, such as curtains, fences and cupboards. The report counts them, and the Comments of each element give its confidence. Gutters and flashings that the scan does not show are still left out. Tick it on the first run: a later run makes a second set of walls beside the first.
 - **Doors and windows** that the close look confirms get families. The others stay plain openings.
 - **Types** are the ones that the model uses by default, and the first toposolid type by name. Stairs get no railing. Walls scanned from one side are 200 mm thick.
 - **Levels** are found in the scan, and new ones are made at floors and roofs where the model has none. Tick the option to use only the levels of the model.

@@ -40,7 +40,7 @@ def test_doubtful_finds_are_left_out_and_counted():
     kept, line = auto_plan.likely(result)
     assert [w["confidence"] for w in kept["storeys"][0]["walls"]] == [0.9]
     assert len(kept["storeys"][0]["walls"][0]["openings"]) == 1 and kept["storeys"][0]["columns"] == []
-    assert line == "Left out as doubtful: 1 wall, and 1 door or window in the other walls."
+    assert line == "1 wall, 1 column, and 1 door or window in the other walls"
     assert len(result["storeys"][0]["walls"]) == 2  # the result itself is not changed
     assert auto_plan.likely({"storeys": [], "roofs": []})[1] is None
 
@@ -312,7 +312,7 @@ def test_whole_run(addin):
     writes(automatic.roof_trim, "read_edges", ([], [], ["Roof 1 has curved surfaces."]))
     writes(automatic, "colours_of", (False, False))
     writes(automatic, "read_patches", lambda cloud, patches, folder, progress: service_patches(patches, folder, points))
-    trees = Thing(AutomaticTrees=Thing(Run=lambda doc, cloud, section, progress: [3, 1, 2]))
+    trees = Thing(AutomaticTrees=Thing(Run=lambda doc, cloud, section, doubtful, progress: [3, 1, 2]))
 
     conversion = automatic.Conversion(model, addin.app, None, view, trees=trees)
     page, outcomes = automatic.run(conversion, [key for key, _, _ in auto_plan.STEPS], None)
@@ -359,23 +359,27 @@ def service_patches(patches, folder, points, colours=None):
     return [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
 
 
-def one_step(addin, key, view, reuse=None):
-    conversion = addin.automatic.Conversion(addin.model, addin.app, None, view, reuse=reuse)
+def one_step(addin, key, view, reuse=None, doubtful=False):
+    conversion = addin.automatic.Conversion(addin.model, addin.app, None, view, reuse=reuse, doubtful=doubtful)
     _, (outcome,) = addin.automatic.run(conversion, [key], None)
     return outcome
 
 
-def test_only_the_sure_lights_and_plates_are_placed(addin):
+@pytest.mark.parametrize("doubtful,count,words", [
+    (False, 7, "2 doubtful ones were not made. Click Lights and power to choose among them."),
+    (True, 9, "2 of the finds are doubtful. Delete what is wrong. The confidence is in the Comments."),
+])
+def test_doubtful_lights_and_plates_are_placed_only_if_wanted(addin, doubtful, count, words):
     points, colours = service_scene.scan()
     result = dict(service_scene.result(), engine="", roofs=[], levels_given=False, edited=True)
     writes, automatic = addin.writes, addin.automatic
     writes(automatic, "read_patches", lambda cloud, patches, folder, progress: service_patches(patches, folder, points, colours))
     writes(automatic, "colours_of", (True, False))
     place = writes(automatic.fittings, "place_all", ["Placed 4 lights, 1 switch, 2 power outlets."])
-    outcome = one_step(addin, "services", scanned(addin, points), (str(addin.jobs.HOME), result))
+    outcome = one_step(addin, "services", scanned(addin, points), (str(addin.jobs.HOME), result), doubtful)
     assert outcome.status == "Made", outcome.lines
-    assert len(place.call_args.args[2]) == 7 and all(item["sure"] for item in place.call_args.args[2])
-    assert "2 doubtful ones were not made. Click Lights and power to choose among them." in outcome.checks
+    assert len(place.call_args.args[2]) == count
+    assert words in outcome.checks
 
 
 def test_only_scanned_gutters_are_made(addin):
@@ -430,6 +434,56 @@ def test_only_elements_from_the_scan_are_painted(addin):
     assert paint.call_args.args[2]["finishes"][0]["kind"] == "Brick"
     # The button finds the list again, to correct it.
     assert json.load(open(os.path.join(paint.call_args.args[1], "finishes.json")))["document"] == "House"
+
+
+@pytest.mark.parametrize("doubtful", [False, True])
+def test_doubtful_walls_and_openings(addin, doubtful):
+    """The building, and the families for openings that the close look does not confirm."""
+    def full(x, confidence):
+        door = {"kind": "door", "position": 2.0, "width": 0.82, "height": 2.04, "sill": 0.0, "confidence": 0.8}
+        return {"start": [x, 0.0], "end": [x, 5.0], "middle": None, "thickness": 0.11, "base": 0.0, "height": 2.4,
+                "confidence": confidence, "openings": [door], "under_roof": []}
+
+    result = {"storeys": [{"elevation": 0.0, "walls": [full(0.0, 0.9), full(4.0, 0.3)], "columns": [], "ceilings": [], "floors": []}],
+              "roofs": [], "levels_given": True}
+    automatic, writes = addin.automatic, addin.writes
+    build = writes(automatic.build, "build", ["Created 1 walls."])
+    writes(automatic.schedule, "find_places", lambda doc, listed: [(i, {}, [], 0) for i in listed["items"] if i["use"]])
+    writes(automatic.schedule, "make_families", {})
+    place = writes(automatic.schedule, "place_all", {"door": 1, "window": 0, "opening": 0})
+    folder = addin.jobs.new_job()
+    # Too few points to confirm anything.
+    view = scanned(addin, np.random.default_rng(0).random((400, 3)) * [4, 5, 2.4])
+    conversion = automatic.Conversion(addin.model, addin.app, None, view, reuse=(folder, result), doubtful=doubtful)
+    _, (building, openings) = automatic.run(conversion, ["building", "inserts"], None)
+    assert len(build.call_args.args[1]["storeys"][0]["walls"]) == 1 + doubtful
+    words = "1 wall, 0 columns, and 0 doors or windows in the other walls"
+    assert any(words in line for line in (building.checks if doubtful else building.lines))
+    assert len(place.call_args.args[2]) == 2 * doubtful, openings.lines
+    saved = json.load(open(os.path.join(folder, "checklist.json")))
+    assert [item["use"] for item in saved["items"]] == ([True, True] if doubtful else [False])
+
+
+def test_unclear_faces_are_painted_if_wanted_but_not_over_other_paint(addin):
+    model, db, writes, finishes = addin.model, addin.db, addin.writes, addin.automatic.finishes
+    surfaces = [{"id": k, "painted": paint} for k, paint in (("a/0", None), ("b/0", "Blue"), ("c/0", None))]
+    faces = [{"id": s["id"], "label": s["id"], "finish": "f1", "use": s["id"] == "c/0"} for s in surfaces]
+    writes(finishes, "paintable", [])
+    writes(finishes, "list_surfaces", (surfaces, 0))
+    writes(finishes, "others", [])
+    writes(addin.automatic, "colours_of", (True, True))
+    writes(addin.automatic, "make_patches", lambda s, spacing, windows=None, contains=None: [{"surface": k} for k in range(3)])
+    writes(addin.automatic, "read_patches", [])
+
+    def engine(folder, module):
+        addin.jobs.write_json(os.path.join(folder, "looked.json"), {"windows": []})
+        addin.jobs.write_json(os.path.join(folder, "finish-list.json"), {"finishes": [{"id": "f1"}], "faces": faces})
+
+    addin.patch.setattr(addin.jobs, "run_engine", engine)
+    paint = writes(finishes, "paint_all", ["Painted 2 faces with 1 material."])
+    outcome = one_step(addin, "finishes", scanned(addin, np.zeros((5, 3))), doubtful=True)
+    assert [f["use"] for f in paint.call_args.args[2]["faces"]] == [True, False, True], outcome.lines
+    assert "Painted although unclear: a/0." in outcome.checks
 
 
 def test_going_on_from_a_plan_that_was_corrected(addin):

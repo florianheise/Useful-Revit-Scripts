@@ -36,8 +36,10 @@ for key, title, _ in STEPS:
         title += "  (slow)"
     labels[title] = key
     items.append(forms.TemplateListItem(title, checked=not before))
+DOUBTFUL = "Option: make doubtful finds too"
 OWN_LEVELS = "Option: use only the levels that are in the model"
 EDITED = "Option: use the plan that you corrected with Mark up"
+items.append(forms.TemplateListItem(DOUBTFUL, checked=False))
 items.append(forms.TemplateListItem(OWN_LEVELS, checked=False))
 if edited:
     items.append(forms.TemplateListItem(EDITED, checked=True))
@@ -55,7 +57,7 @@ reuse = latest if (edited and EDITED in picked) or ("building" not in keys and n
 try:
     conversion = automatic.Conversion(
         doc, HOST_APP.app, cloud, revit.active_view, OWN_LEVELS in picked, reuse,
-        trees.load() if "trees" in keys else None,
+        trees.load() if "trees" in keys else None, DOUBTFUL in picked,
     )
     missing = automatic.missing(doc, HOST_APP.app, cloud, keys)
 except Exception as error:

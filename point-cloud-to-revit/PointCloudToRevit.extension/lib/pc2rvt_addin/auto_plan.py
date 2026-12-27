@@ -42,8 +42,8 @@ class Outcome(object):
 
 
 def likely(result, minimum=LIKELY):
-    """(the result without doubtful walls and openings, a line that says how many were left out, or None)."""
-    storeys, walls, openings = [], 0, 0
+    """(the result without doubtful walls, openings and columns, words that count the doubtful ones, or None)."""
+    storeys, walls, openings, posts = [], 0, 0, 0
     for storey in result["storeys"]:
         kept = []
         for wall in storey["walls"]:
@@ -54,11 +54,12 @@ def likely(result, minimum=LIKELY):
             openings += len(wall["openings"]) - len(sure)
             kept.append(dict(wall, openings=sure))
         columns = [c for c in storey["columns"] if c["confidence"] >= minimum]
+        posts += len(storey["columns"]) - len(columns)
         storeys.append(dict(storey, walls=kept, columns=columns))
     line = None
-    if walls or openings:
-        line = "Left out as doubtful: {}, and {} in the other walls.".format(
-            counted(walls, "wall"), counted(openings, "door or window", "doors or windows")
+    if walls or openings or posts:
+        line = "{}, {}, and {} in the other walls".format(
+            counted(walls, "wall"), counted(posts, "column"), counted(openings, "door or window", "doors or windows")
         )
     return dict(result, storeys=storeys), line
 
