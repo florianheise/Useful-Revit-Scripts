@@ -1,0 +1,147 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Check the list</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#1d2733;--soft:#f3f5f7;--line:#d5dbe1;--grey:#5b6875;--accent:#b85200;--mark:#e0650a;--pick:#1769e0}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template:auto 1fr/minmax(300px,38%) 1fr;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:#fff;color-scheme:light}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;padding:10px 16px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}#count{color:var(--grey)}#state{margin-left:auto}#state.bad{color:#b3261e;font-weight:600}
+button,input,select{font:inherit;color:inherit}
+button{border:1px solid #aab4bf;background:#fff;border-radius:6px;padding:5px 10px;min-height:32px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button:hover:enabled{background:var(--soft)}button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+input:not([type=checkbox]),select{border:1px solid #aab4bf;border-radius:5px;padding:5px 7px;min-height:32px;background:#fff;max-width:100%}
+input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--ink)}
+:focus-visible{outline:2px solid var(--pick);outline-offset:1px}
+#left{border-right:1px solid var(--line);display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+#tabs{display:flex;flex-wrap:wrap;gap:4px;padding:10px 12px}
+#plan{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#plan .item{cursor:pointer}
+#list{overflow:auto;padding:0 20px 40vh}
+section{border-top:1px solid var(--line);padding:16px 0 20px}section:first-child{border-top:0}
+.type{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:end;margin-bottom:12px}
+.type label{display:grid;gap:2px;color:var(--grey)}.type label>*{color:var(--ink)}
+.type .name input{width:min(340px,60vw);font-weight:600}.type .size input{width:84px}
+.type .many{margin-left:auto}
+h2{font-size:16px;margin:0 0 4px}section>p{margin:0 0 12px;color:var(--grey);max-width:70ch}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;scroll-margin:12px}
+.card.picked{border-color:var(--pick);box-shadow:0 0 0 1px var(--pick)}
+.card.off .views{opacity:.45}
+.top{display:flex;align-items:center;gap:8px;font-weight:600}.top label{display:flex;gap:8px;align-items:center;cursor:pointer}.top span{margin-left:auto;font-weight:400;color:var(--grey)}
+.views{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:8px 0;height:190px}
+.views figure{margin:0;height:190px;display:grid;grid-template-rows:auto 1fr}.views figcaption{font-size:12px;color:var(--grey)}
+.views svg{width:100%;height:100%;overflow:hidden}
+.card ul{list-style:none;margin:0 0 8px;padding:0}.card li.check{color:#9a3412;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:6px}.row select{flex:1 1 130px}
+@media(max-width:820px){body{grid-template:auto 34vh 1fr/1fr}#left{border-right:0;border-bottom:1px solid var(--line)}#list{padding:0 14px 30vh}}
+</style></head><body>
+<header><h1 id="title"></h1><span id="count"></span><button id="undo" disabled>Undo</button><span id="state" role="status">Loading</span></header>
+<div id="left"><div id="tabs" role="group" aria-label="Level"></div><svg id="plan" role="img" aria-label="Plan with the numbered items"></svg></div>
+<main id="list"></main>
+<script>{
+'use strict';
+const TOKEN='__TOKEN__',$=id=>document.getElementById(id);
+const make=(tag,props={},...inside)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props))k in e?e[k]=v:e.setAttribute(k,v);e.append(...inside);return e};
+const NS='http://www.w3.org/2000/svg',draw=(tag,props={},...inside)=>{const e=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(props))e.setAttribute(k,v);e.append(...inside);return e};
+let data,saved='',undo=[],tab=1,picked=null,gone=false,box=null;
+const views={};
+const send=(path,body)=>fetch(path,{method:'POST',headers:{'X-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()});
+const say=(text,bad)=>{$('state').textContent=text;$('state').classList.toggle('bad',!!bad)};
+const mm=v=>Math.round(v*1000);
+
+/* ---------- saving ---------- */
+let timer;
+const save=()=>{clearTimeout(timer);say('Saving');timer=setTimeout(async()=>{const text=JSON.stringify(data);
+ try{await send('/save',data);saved=text;gone=false;if(JSON.stringify(data)===text)say('Saved')}
+ catch(e){e instanceof TypeError?(gone=true,say('Connection lost. Open the list again from Revit',true)):say('Not saved: '+e.message,true)}},300)};
+const change=(action,whole=true)=>{undo.push(JSON.stringify(data));$('undo').disabled=false;action();save();whole?show():(count(),plan())};
+$('undo').onclick=()=>{data=JSON.parse(undo.pop());$('undo').disabled=!undo.length;save();show()};
+setInterval(()=>send('/ping').then(()=>{if(gone){gone=false;save()}}).catch(()=>{gone=true;say('Connection lost. Open the list again from Revit',true)}),20000);
+addEventListener('beforeunload',e=>{if(JSON.stringify(data)!==saved)e.preventDefault()});
+
+/* ---------- list ---------- */
+const typeOf=item=>data.types.find(t=>t.id===item.type);
+const number=item=>item.name.replace(/^(\w)\w* /,'$1');
+const count=()=>{const used=data.items.filter(i=>i.use),types=new Set(used.map(i=>i.type).filter(Boolean));
+ $('count').textContent=`${used.length} of ${data.items.length} will be built, in ${types.size} type${types.size===1?'':'s'}`};
+const newType=item=>{const like=typeOf(item)||data.types.find(t=>t.kind===item.kind);let n=1;while(data.types.some(t=>t.id==='n'+n))n++;
+ const sizes=(like?like.sizes:[{key:'width',label:'Width'},{key:'height',label:'Height'}]).map((s,k)=>({...s,value:Math.round(item.size[k]*200)/200}));
+ const base=`Existing ${item.kind[0].toUpperCase()+item.kind.slice(1)} ${sizes.map(s=>mm(s.value)).join(' x ')} mm`;let name=base,k=2;while(data.types.some(t=>t.name.toLowerCase()===name.toLowerCase()))name=`${base} ${k++}`;
+ data.types.push({id:'n'+n,kind:item.kind,name,pattern:item.measured===false?null:item.id,sizes});item.type='n'+n};
+const symbol=item=>{const [a,b]=item.ends,[c,d]=item.faces,g=draw('g',{fill:'none',stroke:'#e0650a','stroke-width':.018});
+ g.append(draw('rect',{x:a,y:-d,width:b-a,height:d-c}));
+ if(!item.use||!item.type)return g;
+ if(item.hinge){const out=item.opens,face=out>0?d:c,n=item.leaves===2?2:1,w=(b-a)/n;
+  for(const h of n===2?[-1,1]:[item.hinge]){const x=h<0?a:b,to=x-h*w,tip=-(face+out*w);
+   g.append(draw('path',{d:`M${x},${-face}L${x},${tip}A${w},${w} 0 0 ${h*out<0?1:0} ${to},${-face}`}))}}
+ return g};
+const picture=(item,view)=>{const p=view.plan,[x,y]=p.low,[w,h]=p.size,s=draw('svg',{viewBox:`${x} ${-y-h} ${w} ${h}`});
+ s.append(draw('image',{href:p.image,x,y:-y-h,width:w,height:h}),symbol(item));
+ if(item.outside)s.append(draw('text',{x:x+w/2,y:item.outside>0?-y-h+.12:-y-.04,'font-size':.1,'text-anchor':'middle',fill:'#b85200'},'outside'));
+ return make('figure',{},make('figcaption',{textContent:'Plan'}),s)};
+const fill=async(item,place)=>{try{const view=views[item.id]||=await send('/views',{id:item.id});place.innerHTML=view.elevation;place.append(picture(item,view))}catch{place.textContent='The pictures could not be loaded.'}};
+const near=new IntersectionObserver(seen=>{for(const s of seen)if(s.isIntersecting){near.unobserve(s.target);s.target.load()}},{rootMargin:'600px'});
+const card=item=>{const use=make('input',{type:'checkbox',checked:item.use});
+ use.onchange=()=>change(()=>item.use=use.checked);
+ const pictures=make('div',{className:'views'});pictures.load=()=>fill(item,pictures);
+ if(views[item.id])pictures.load();else near.observe(pictures);
+ const lines=make('ul',{},...item.facts.map(t=>make('li',{textContent:t})),...item.check.map(t=>make('li',{className:'check',textContent:t})));
+ const pick=make('select',{ariaLabel:'Type of '+item.name});
+ for(const t of data.types.filter(t=>t.kind===item.kind))pick.append(new Option(t.name,t.id,false,t.id===item.type));
+ if(data.plain)pick.append(new Option(data.plain,'',false,!item.type));
+ pick.append(new Option('New type of its own','+'));
+ pick.onchange=()=>change(()=>{pick.value==='+'?newType(item):item.type=pick.value||null});
+ const row=make('div',{className:'row'},pick);
+ const flip=(text,key)=>{const b=make('button',{textContent:text});b.onclick=()=>change(()=>item[key]=-item[key]);row.append(b)};
+ if(item.type&&item.hinge&&item.leaves!==2)flip('Swap hinges','hinge');if(item.type&&item.opens)flip('Swap side','opens');if(item.type&&item.outside)flip('Swap outside','outside');
+ const e=make('article',{className:'card'+(item.use?'':' off')+(item.id===picked?' picked':''),id:'item-'+item.id},
+  make('div',{className:'top'},make('label',{},use,item.name),make('span',{textContent:data.storeys[item.storey-1].name})),pictures,lines,row);
+ e.onpointerdown=()=>select(item,false);return e};
+const head=(type,items)=>{const name=make('input',{value:type.name});
+ name.onchange=()=>change(()=>type.name=name.value.trim(),false);name.addEventListener('change',()=>show());
+ const e=make('div',{className:'type'},make('label',{className:'name'},'Family name',name));
+ for(const s of type.sizes){const v=make('input',{type:'number',step:5,min:50,max:10000,value:mm(s.value)});
+  v.onchange=()=>{if(v.value)change(()=>{const old=type.sizes.map(z=>mm(z.value)).join(' x ');s.value=+v.value/1000;type.name=type.name.replace(old,type.sizes.map(z=>mm(z.value)).join(' x '))});else v.value=mm(s.value)};
+  e.append(make('label',{className:'size'},s.label+' mm',v))}
+ if(items.length>1){const all=items.every(i=>i.use),b=make('button',{className:'many',textContent:all?'Leave all out':'Take all'});b.onclick=()=>change(()=>items.forEach(i=>i.use=!all));e.append(b)}
+ return e};
+const show=()=>{const top=$('list').scrollTop;
+ const cards=items=>make('div',{className:'items'},...items.map(card));
+ const groups=data.types.map(t=>({items:data.items.filter(i=>i.type===t.id),top:g=>[head(t,g.items)]}));
+ if(data.plain)groups.push({items:data.items.filter(i=>!i.type),top:()=>[make('h2',{textContent:data.plain+'s'}),make('p',{textContent:'These are cut into the wall at their own size, without a family.'})]});
+ const [used,left]=[true,false].map(on=>groups.filter(g=>g.items.length&&g.items.some(i=>i.use)===on).map(g=>make('section',{},...g.top(g),cards(g.items))));
+ if(left[0])left[0].prepend(make('h2',{textContent:'Left out unless you tick them'}),make('p',{textContent:'The close look could not confirm these. They can be cupboards, curtains or passages, or real ones that the scan hardly shows.'}));
+ $('list').replaceChildren(...used,...left);$('list').scrollTop=top;count();plan()};
+
+/* ---------- plan ---------- */
+const curve=w=>{if(!w.middle)return `M${w.start[0]},${-w.start[1]}L${w.end[0]},${-w.end[1]}`;
+ const [ax,ay]=w.start,[bx,by]=w.middle,[cx,cy]=w.end,ux=bx-ax,uy=by-ay,vx=cx-ax,vy=cy-ay,k=ux*vy-uy*vx,p=ux*ux+uy*uy,q=vx*vx+vy*vy;
+ if(Math.abs(k)<1e-9)return `M${ax},${-ay}L${cx},${-cy}`;const ox=(vy*p-uy*q)/(2*k),oy=(ux*q-vx*p)/(2*k),r=Math.hypot(ox,oy),sweep=k>0?0:1;
+ return `M${ax},${-ay}A${r},${r} 0 0 ${sweep} ${bx},${-by}A${r},${r} 0 0 ${sweep} ${cx},${-cy}`};
+const plan=()=>{const svg=$('plan'),items=data.items.filter(i=>i.storey===tab),walls=data.storeys[tab-1].walls;
+ $('tabs').replaceChildren(...data.storeys.map((s,k)=>{const b=make('button',{textContent:`${s.name} (${data.items.filter(i=>i.storey===k+1).length})`,ariaPressed:String(k+1===tab)});b.onclick=()=>{tab=k+1;box=null;plan()};return b}));
+ if(!box){const xs=[...walls.flatMap(w=>[w.start[0],w.end[0]]),...items.map(i=>i.at[0])],ys=[...walls.flatMap(w=>[-w.start[1],-w.end[1]]),...items.map(i=>-i.at[1])];
+  if(!xs.length){svg.replaceChildren();return}const x=Math.min(...xs)-1.2,y=Math.min(...ys)-1.2;box=[x,y,Math.max(...xs)+1.2-x,Math.max(...ys)+1.2-y]}
+ svg.setAttribute('viewBox',box.join(' '));
+ const r=svg.getBoundingClientRect(),px=Math.max(box[2]/(r.width||1),box[3]/(r.height||1));
+ const g=draw('g');
+ for(const w of walls)g.append(draw('path',{d:curve(w),stroke:'#b8c1ca','stroke-width':w.thickness,fill:'none'}));
+ for(const i of items){const [dx,dy]=i.along,turn=`matrix(${dx} ${-dy} ${dy} ${dx} ${i.at[0]} ${-i.at[1]})`,s=symbol(i);s.setAttribute('transform',turn);s.setAttribute('stroke-width',1.6*px);
+  if(!i.use)s.setAttribute('stroke','#8d99a6');
+  const u=(i.ends[0]+i.ends[1])/2,side=i.opens?-i.opens:i.outside||1,v=(side>0?i.faces[1]:i.faces[0])+side*13*px,cx=i.at[0]+u*dx-v*dy,cy=-(i.at[1]+u*dy+v*dx),on=i.id===picked;
+  g.append(draw('g',{class:'item'},draw('title',{},i.name),s,draw('circle',{cx,cy,r:11*px,fill:on?'#1769e0':i.use?'#fff':'#eef1f4',stroke:on?'#1769e0':i.use?'#b85200':'#8d99a6','stroke-width':1.5*px}),draw('text',{x:cx,y:cy+3.6*px,'font-size':10*px,'text-anchor':'middle',fill:on?'#fff':i.use?'#1d2733':'#5b6875'},number(i))));
+  g.lastChild.onclick=()=>{if(!moved)select(i,true)}}
+ svg.replaceChildren(g)};
+const select=(item,scroll)=>{if(picked===item.id&&!scroll)return;$('item-'+picked)?.classList.remove('picked');picked=item.id;if(item.storey!==tab){tab=item.storey;box=null}
+ const e=$('item-'+picked);e.classList.add('picked');if(scroll)e.scrollIntoView({block:'center'});plan()};
+let hold=null,moved=false;const svg=$('plan');
+const scale=()=>{const r=svg.getBoundingClientRect();return Math.max(box[2]/r.width,box[3]/r.height)};
+svg.onpointerdown=e=>{hold=[e.clientX,e.clientY];moved=false};
+addEventListener('pointermove',e=>{if(!hold||!box)return;const d=[e.clientX-hold[0],e.clientY-hold[1]];if(!moved&&Math.hypot(...d)<5)return;moved=true;const k=scale();box[0]-=d[0]*k;box[1]-=d[1]*k;hold=[e.clientX,e.clientY];plan()});
+addEventListener('pointerup',()=>hold=null);
+svg.addEventListener('wheel',e=>{e.preventDefault();if(!box)return;const r=svg.getBoundingClientRect(),k=Math.exp(e.deltaY*.0015),s=scale(),x=box[0]+box[2]/2+(e.clientX-r.left-r.width/2)*s,y=box[1]+box[3]/2+(e.clientY-r.top-r.height/2)*s;
+ box=[x+(box[0]-x)*k,y+(box[1]-y)*k,box[2]*k,box[3]*k];plan()},{passive:false});
+addEventListener('resize',()=>data&&plan());
+send('/data').then(d=>{data=d;saved=JSON.stringify(d);document.title=d.title;$('title').textContent=d.title;tab=d.storeys.map((s,k)=>[d.items.filter(i=>i.storey===k+1).length,k+1]).sort((a,b)=>b[0]-a[0])[0][1];show();say('')}).catch(e=>say(e.message||'The list could not be loaded',true));
+}</script></body></html>

@@ -1,0 +1,2 @@
+title: "All\njoinery"
+tooltip: Finds the fixed joinery of the whole building in the scan that Detect has read, shows it on a numbered plan, and makes and places the units that you tick. Run Detect first.

@@ -1,0 +1,2 @@
+title: Ground
+tooltip: Finds the ground in the point cloud, without buildings, cars and plants, shows it on a plan, and creates a toposolid that follows it. Under the building the ground is assumed and stays below the floors.

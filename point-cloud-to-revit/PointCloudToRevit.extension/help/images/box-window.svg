@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-169 -252 521 496" stroke-linejoin="round" stroke-linecap="round">
+<title>One window inside a section box that shows wall on every side and the floor</title>
+<path d="M36.8 -55.2L338.6 119.0L147.2 229.5L-154.6 55.2Z" fill="#e3e7ea" stroke="#aab4bf" stroke-width="1.2"/>
+<path d="M66.3 18.7L228.2 112.2" fill="none" stroke="#b85200" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M66.3 18.7L-7.4 61.2" fill="none" stroke="#b85200" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M66.3 18.7L66.3 -199.8" fill="none" stroke="#b85200" stroke-width="1.4" stroke-dasharray="3 5"/>
+<path d="M-14.7 8.5L228.2 148.8L228.2 -89.2L-14.7 -229.5Z" fill="#eef1f4" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M242.9 140.2L228.2 148.8L228.2 -89.2L242.9 -97.7Z" fill="#d5dbe1" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M0.0 -238.0L242.9 -97.7L228.2 -89.2L-14.7 -229.5Z" fill="#fafbfc" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M51.5 -29.7L161.9 34.0L161.9 -68.0L51.5 -131.8Z" fill="#fff" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M56.7 -32.7L104.5 -5.1L104.5 -95.2L56.7 -122.8Z" fill="#c9eef7" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M108.9 -2.6L156.8 25.1L156.8 -65.0L108.9 -92.6Z" fill="#c9eef7" stroke="#3f4a56" stroke-width="1.2"/>
+<path d="M-7.4 61.2L154.6 154.7L154.6 -63.8L-7.4 -157.3Z" fill="none" stroke="#FC7D13" stroke-width="2.6" stroke-dasharray="9 5"/>
+<path d="M154.6 154.7L228.2 112.2L228.2 -106.3L154.6 -63.8" fill="none" stroke="#FC7D13" stroke-width="2.6" stroke-dasharray="9 5"/>
+<path d="M-7.4 -157.3L66.3 -199.8L228.2 -106.3" fill="none" stroke="#FC7D13" stroke-width="2.6" stroke-dasharray="9 5"/>
+</svg>

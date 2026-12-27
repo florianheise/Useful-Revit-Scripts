@@ -1,0 +1,2 @@
+title: "Scanned\nfinishes"
+tooltip: Reads the colours of the scan on the walls, floors, ceilings, roofs and columns of the model, looks for patterns such as bricks, tiles and boards, and sorts the faces into finishes. You check them on a page in your browser. It then makes the materials and paints the faces. Select elements first, or set a section box, to do only a part. Run Create first.

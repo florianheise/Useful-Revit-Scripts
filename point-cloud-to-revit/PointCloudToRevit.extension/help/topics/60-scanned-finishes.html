@@ -1,0 +1,31 @@
+<!--
+title: Scanned finishes
+group: Tools
+buttons: Finishes.panel/Scanned finishes.pushbutton
+-->
+<p>Reads the colours of the scan on the faces of your model, makes a material for each finish, and paints the faces with them. It also looks for bricks, tiles, boards and ribs.</p>
+<p class="untested">New: this button has not been run in Revit yet.</p>
+<ol class="steps">
+<li>Run <a href="#create">Create</a> first, or use walls, floors, ceilings and roofs that you drew yourself on the scan.</li>
+<li>To do one part, select the elements, or open a 3D view and set its section box around it. Try one room first. Without either, the whole model is read, which can take long.</li>
+<li>Click <b>Scanned finishes</b>. A page opens in your browser with every finish and the faces that have it.</li>
+<li>Check the names. Brick, timber or carpet are guesses from colour and pattern. To use a material that is in your model already, type or choose its name.</li>
+<li>If the colours look too dark or too yellow, find a finish that you know is white and click <b>This is white</b>. All the colours are corrected for that light.</li>
+<li>Correct colours and patterns, move faces to another finish, and take the tick off faces to leave alone.</li>
+<li>In Revit, click <b>Paint the model</b>. If you chose Later, click the button again when you are ready.</li>
+</ol>
+<h2>What you get</h2>
+<ul>
+<li>The paint lies on the faces. Your wall, floor and roof types stay as they are, and so does their material Finish.</li>
+<li>Shaded views show the colour, and a pattern with the scanned sizes that you can dimension to. Realistic views show a picture from the scan, if there is one.</li>
+<li>Columns, and roofs that could only be made as plain solids, cannot be painted in Revit. They get the material itself.</li>
+</ul>
+<h2>What to look out for</h2>
+<ul>
+<li>The scan needs colour. Without photos from the scanner there is nothing to read.</li>
+<li>A face gets one finish. If a wall is half tiled, or one floor runs through several rooms, the page says "Also ...". Divide the face with <b>Modify &gt; Split Face</b> in Revit, then choose <b>Read the scan again</b>. Each part is then painted by itself.</li>
+<li>Colours come from photos, with their light and shadow. They are good for showing the building, but not for matching paint.</li>
+<li>Tiles and boards that run at an angle to the walls are not found, and neither are patterns wider than about 600 mm.</li>
+<li>Faces that you painted with your own materials are listed, but not ticked.</li>
+</ul>
+<p>One undo takes the paint and the new materials out again. The pictures are kept in <b>%LOCALAPPDATA%\PointCloudToRevit\textures</b>. Copy that folder too if you open the model on another computer.</p>

@@ -142,6 +142,8 @@ def lay_out(server, storeys, roofs, picture):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    page = "markup.html"
+    note = "markup.json"  # holds the address while the page is open
 
     def __init__(self, folder):
         super().__init__(("127.0.0.1", 0), _Handler)
@@ -194,7 +196,7 @@ class _Handler(BaseHTTPRequestHandler):
         if path != "/" or not self._known(token):
             return self._answer(404, "Not found", "text/plain")
         self.server.seen = time.monotonic()
-        with open(os.path.join(os.path.dirname(__file__), "markup.html"), encoding="utf-8") as f:
+        with open(os.path.join(os.path.dirname(__file__), self.server.page), encoding="utf-8") as f:
             self._answer(200, f.read().replace("__TOKEN__", self.server.token), "text/html")
 
     def do_POST(self):
@@ -243,10 +245,10 @@ class _Handler(BaseHTTPRequestHandler):
         self._answer(200, json.dumps(answer), "application/json")
 
 
-def already_open(folder):
+def already_open(folder, note):
     """Address of a server that still runs for this job, or None."""
     try:
-        known = read(folder, "markup.json")
+        known = read(folder, note)
         request = urllib.request.Request(
             known["address"].split("?")[0] + "ping", b"{}", {"X-Token": known["address"].split("?")[1]}
         )
@@ -257,14 +259,14 @@ def already_open(folder):
         return None
 
 
-def serve(folder, open_page=webbrowser.open, patience=PATIENCE):
-    address = already_open(folder)
+def serve(folder, open_page=webbrowser.open, patience=PATIENCE, kind=_Server):
+    address = already_open(folder, kind.note)
     if address:
         open_page(address)
         return
-    server = _Server(folder)
-    note = os.path.join(folder, "markup.json")
-    write(folder, "markup.json", {"address": server.address})
+    server = kind(folder)
+    note = os.path.join(folder, kind.note)
+    write(folder, kind.note, {"address": server.address})
     threading.Thread(target=server.serve_forever, daemon=True).start()
     open_page(server.address)
     try:
@@ -277,13 +279,18 @@ def serve(folder, open_page=webbrowser.open, patience=PATIENCE):
             os.remove(note)
 
 
-if __name__ == "__main__":
+def main(kind, log_name, usage):
+    """Serve the job folder named on the command line."""
     if len(sys.argv) != 2:
-        sys.exit(__doc__)
+        sys.exit(usage)
     try:
-        serve(sys.argv[1])
+        serve(sys.argv[1], kind=kind)
     except Exception:
         # Nobody sees the output of this process, so keep it for the add-on to show.
-        with open(os.path.join(sys.argv[1], "markup.log"), "w", encoding="utf-8") as log:
+        with open(os.path.join(sys.argv[1], log_name), "w", encoding="utf-8") as log:
             traceback.print_exc(file=log)
         sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(_Server, "markup.log", __doc__)

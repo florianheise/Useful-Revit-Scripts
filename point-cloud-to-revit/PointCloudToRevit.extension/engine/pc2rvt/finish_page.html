@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Check the finishes</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#1d2733;--soft:#f3f5f7;--line:#d5dbe1;--grey:#5b6875;--pick:#1769e0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:#fff;color-scheme:light}
+header{position:sticky;top:0;z-index:1;background:#fff;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}#count,.why,.faces small{color:var(--grey)}#state{margin-left:auto}#state.bad{color:#b3261e;font-weight:600}
+button,input,select{font:inherit;color:inherit}
+button{border:1px solid #aab4bf;background:#fff;border-radius:6px;padding:5px 10px;min-height:32px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button:hover:enabled{background:var(--soft)}button[aria-pressed=true],button[aria-pressed=true]:hover:enabled{background:var(--ink);border-color:var(--ink);color:#fff}
+input:not([type=checkbox]),select{border:1px solid #aab4bf;border-radius:5px;padding:5px 7px;min-height:32px;background:#fff;max-width:100%}
+input[type=color]{width:52px;padding:2px;height:32px}
+input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--ink)}
+:focus-visible{outline:2px solid var(--pick);outline-offset:1px}
+main{max-width:1240px;margin:auto;padding:12px 20px 30vh}
+.lead{max-width:80ch;margin:4px 0 16px}
+section{border-top:1px solid var(--line);padding:18px 0;display:grid;grid-template-columns:190px 1fr;gap:18px}
+.sample{height:190px;border:1px solid var(--line);border-radius:6px;overflow:hidden;display:flex;flex-direction:column}.sample div{flex:1;position:relative}.sample small{position:absolute;left:5px;bottom:4px;background:#fffd;border-radius:3px;padding:0 5px}
+.name{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.name input:not([type=checkbox]){width:min(380px,70vw);font-weight:600}
+.why{margin:6px 0 10px}.set{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:12px}
+.set label{display:flex;gap:7px;align-items:center}.set input[type=number]{width:84px}
+.faces{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.face{border:1px solid var(--line);border-radius:8px;padding:9px 10px;display:grid;gap:6px;align-content:start}
+.face.off img{opacity:.4}.face label{display:flex;gap:8px;align-items:center;font-weight:600;cursor:pointer}
+.face img{width:100%;height:110px;object-fit:contain;background:var(--soft);image-rendering:auto}
+.face .note{color:#9a3412}
+@media(max-width:700px){section{grid-template-columns:1fr}.sample{height:110px}}
+</style></head><body>
+<header><h1>Check the finishes</h1><span id="count"></span><button id="undo" disabled>Undo</button><span id="state" role="status">Loading</span></header>
+<main><p class="lead">Each finish becomes one material in Revit, and is painted on the ticked faces below it. Names of materials such as brick or timber are guesses from colour and pattern, so check them. To use a material that is in your model already, type or choose its name. It is then left as it is.</p><div id="list"></div></main>
+<datalist id="known"></datalist>
+<script>{
+'use strict';
+const TOKEN='__TOKEN__',$=id=>document.getElementById(id);
+const make=(tag,props={},...inside)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(props))k in e?e[k]=v:e.setAttribute(k,v);e.append(...inside);return e};
+let data,saved='',undo=[],gone=false;
+const send=(path,body)=>fetch(path,{method:'POST',headers:{'X-Token':TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(async r=>{if(!r.ok)throw Error(await r.text());return r.json()});
+const say=(text,bad)=>{$('state').textContent=text;$('state').classList.toggle('bad',!!bad)};
+const LOST='Connection lost. Open the list again from Revit';
+
+/* ---------- saving ---------- */
+let timer;
+const save=()=>{clearTimeout(timer);say('Saving');timer=setTimeout(async()=>{const text=JSON.stringify(data);
+ try{await send('/save',data);saved=text;gone=false;if(JSON.stringify(data)===text)say('Saved')}
+ catch(e){e instanceof TypeError?(gone=true,say(LOST,true)):say('Not saved: '+e.message,true)}},300)};
+const change=action=>{undo.push(JSON.stringify(data));$('undo').disabled=false;action();save();show()};
+$('undo').onclick=()=>{data=JSON.parse(undo.pop());$('undo').disabled=!undo.length;save();show()};
+setInterval(()=>send('/ping').then(()=>{if(gone){gone=false;save()}}).catch(()=>{gone=true;say(LOST,true)}),20000);
+addEventListener('beforeunload',e=>{if(JSON.stringify(data)!==saved)e.preventDefault()});
+
+/* ---------- list ---------- */
+const hex=rgb=>'#'+rgb.map(c=>c.toString(16).padStart(2,'0')).join('');
+const theirs=f=>data.materials.some(m=>m.toLowerCase()===f.name.trim().toLowerCase());
+const area=faces=>faces.reduce((sum,f)=>sum+f.area,0);
+const FORMS={none:'No pattern',rows:'Level lines',columns:'Upright lines',grid:'Grid',stagger:'Bricks'};
+const formOf=p=>!p?'none':p.stagger?'stagger':p.rows&&p.columns?'grid':p.rows?'rows':'columns';
+const PIXELS=190,ACROSS=1.2; // the sample shows 1.2 m
+const shown={};
+const coloured=(f,part)=>{const key=f.id+hex(f.rgb);if(shown[key])return part.style.backgroundImage=`url(${shown[key]})`;
+ send('/picture',{id:f.id,rgb:f.rgb}).then(d=>{shown[key]=d.picture;part.style.backgroundImage=`url(${d.picture})`}).catch(()=>{})};
+const sample=f=>{const e=make('div',{className:'sample',role:'img'}),s=PIXELS/ACROSS,p=f.pattern,plain=make('div');e.setAttribute('aria-label',`${f.name}, colour ${hex(f.rgb)}`);
+ plain.style.backgroundColor=hex(f.rgb);
+ if(p){const r=(p.rows||0)*s,c=(p.columns||0)*s,svg=(w,h,lines)=>{plain.style.backgroundImage=`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'><path d='${lines}' stroke='#000' stroke-opacity='.45' fill='none'/></svg>`)}")`;plain.style.backgroundSize=`${w}px ${h}px`};
+  if(p.stagger)svg(c,2*r,`M0 0H${c}M0 ${r}H${c}M0 0V${r}M${c/2} ${r}V${2*r}`);
+  else svg(c||10,r||10,(r?`M0 0H${c||10}`:'')+(c?`M0 0V${r||10}`:''))}
+ if(f.picture&&f.texture){const real=make('div',{},make('small',{},'Realistic'));real.style.backgroundColor=hex(f.rgb);real.style.backgroundSize=`${f.size[0]*s}px ${f.size[1]*s}px`;coloured(f,real);
+  plain.append(make('small',{},'Shaded'));e.append(real)}
+ e.append(plain);return e};
+const label=(text,input)=>make('label',{},input,text);
+const before=(text,input)=>make('label',{},text,input);
+const patternSet=f=>{const p=f.pattern,form=formOf(p);
+ const kind=make('select',{onchange:()=>change(()=>{const v=kind.value,r=p?.rows||p?.columns||.1,c=p?.columns||p?.rows||.1;
+  f.pattern=v==='none'?null:{rows:v==='columns'?null:r,columns:v==='rows'?null:v==='stagger'&&!p?.columns?r*2.8:c,stagger:v==='stagger'}})},...Object.entries(FORMS).map(([k,t])=>make('option',{value:k,selected:k===form},t)));
+ const size=(key,text)=>{const i=make('input',{type:'number',min:10,max:5000,step:1,value:Math.round(p[key]*1000),onchange:()=>change(()=>{f.pattern[key]=(+i.value||0)/1000})});return before(text+' in mm',i)};
+ return [before('Pattern',kind),...(p?.columns?[size('columns',p.rows?'Length':'Distance')]:[]),...(p?.rows?[size('rows',p.columns?'Height':'Distance')]:[])]};
+const faceCard=face=>{const tick=make('input',{type:'checkbox',checked:face.use,onchange:()=>change(()=>{face.use=tick.checked})});
+ const move=make('select',{'aria-label':`Finish of ${face.label}`,onchange:()=>change(()=>{face.finish=move.value})},...data.finishes.filter(f=>f.id===face.finish||data.faces.some(o=>o.finish===f.id)).map(f=>make('option',{value:f.id,selected:f.id===face.finish},f.name)));
+ return make('div',{className:'face'+(face.use?'':' off')},label(face.label,tick),make('img',{src:face.look,alt:`Scan of ${face.label}`}),make('small',{},`${face.area.toFixed(1)} m²`),...face.notes.map(n=>make('small',{className:'note'},n)),move)};
+const card=f=>{const faces=data.faces.filter(o=>o.finish===f.id),mine=!theirs(f);
+ const name=make('input',{value:f.name,'aria-label':'Name of the material',onchange:()=>change(()=>{f.name=name.value;f.named=true})});name.setAttribute('list','known');
+ const all=make('input',{type:'checkbox',checked:faces.every(o=>o.use),indeterminate:faces.some(o=>o.use)&&!faces.every(o=>o.use),onchange:()=>change(()=>faces.forEach(o=>o.use=all.checked))});
+ const into=make('select',{'aria-label':'Join with another finish',onchange:()=>change(()=>faces.forEach(o=>o.finish=into.value))},make('option',{value:''},'Join with …'),...data.finishes.filter(o=>o!==f&&data.faces.some(q=>q.finish===o.id)).map(o=>make('option',{value:o.id},o.name)));
+ const colour=make('input',{type:'color',value:hex(f.rgb),onchange:()=>change(()=>{f.rgb=[1,3,5].map(k=>parseInt(colour.value.slice(k,k+2),16))})});
+ const white=make('button',{'aria-pressed':data.white===f.id,title:'All colours are then corrected for the light in the scan',onclick:async()=>{
+  try{const next=await send('/white',{list:data,white:data.white===f.id?null:f.id});change(()=>{data=next})}catch(e){say(e instanceof TypeError?LOST:e.message,true)}}},'This is white');
+ const picture=make('input',{type:'checkbox',checked:f.picture,onchange:()=>change(()=>{f.picture=picture.checked})});
+ return make('section',{},mine?sample(f):make('div',{className:'why'},'Your own material'),make('div',{},
+  make('div',{className:'name'},all,name,into),
+  make('p',{className:'why'},mine?`${f.role}, ${area(faces).toFixed(1)} m². Seen: ${f.why}.`:`${f.role}, ${area(faces).toFixed(1)} m². The material of this name in your model is used as it is.`),
+  ...(mine?[make('div',{className:'set'},before('Colour',colour),white,...patternSet(f),...(f.texture?[label('Use the picture from the scan',picture)]:[]))]:[]),
+  make('div',{className:'faces'},...faces.map(faceCard))))};
+const show=()=>{const at=scrollY,used=data.faces.filter(f=>f.use),kinds=new Set(used.map(f=>f.finish));
+ $('count').textContent=`${used.length} of ${data.faces.length} faces will be painted, with ${kinds.size} material${kinds.size===1?'':'s'}${data.unseen?`. ${data.unseen} faces were not scanned`:''}`;
+ $('list').replaceChildren(...data.finishes.filter(f=>data.faces.some(o=>o.finish===f.id)).map(card));scrollTo(0,at)};
+send('/data').then(d=>{data=d;saved=JSON.stringify(data);$('known').replaceChildren(...data.materials.map(m=>make('option',{value:m})));say('');show()}).catch(e=>say('The list could not be opened: '+e.message,true));
+}</script></body></html>

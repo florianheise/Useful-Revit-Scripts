@@ -1,0 +1,30 @@
+<!--
+title: Automatic
+group: Tools
+buttons: Convert.panel/Automatic.pushbutton
+-->
+<p>Attempts the whole conversion in one go. You choose once at the start, and it then runs the other tools one after another without asking.</p>
+<p class="untested">New: this button has not been run in Revit yet, and most of the tools that it runs have not either. Use a copy of your model.</p>
+<ol class="steps">
+<li>Save the model. Open a 3D view and <a href="#section-box">set a section box</a> around the building, with the ground and trees if you want those too. For a first try, use one small building.</li>
+<li>Click <b>Automatic</b> and tick what to make. What an earlier run has already put in the model starts unticked.</li>
+<li>Read the message. It tells you if something has to be left out, such as doors because a family template is missing. Click <b>Start</b>.</li>
+<li>Leave Revit alone until it is done, which can take long. <b>Cancel</b> on the progress bar lets you skip a step or stop there.</li>
+<li>Read the report in your browser. It says what each step made, what failed, and what to check.</li>
+</ol>
+<h2>What it decides for you</h2>
+<ul>
+<li>Doubtful finds are left out. The report says how many, and which button to click to go through them. To get them all, tick <b>make doubtful finds too</b> at the start. Some will be wrong, such as curtains and fences taken for walls. The Comments of each element give its confidence, so you can find and delete them.</li>
+<li>Doors and windows that a close look confirms get families. The others stay plain openings.</li>
+<li>Floors, ceilings, roofs and stairs get the types that the model uses by default. Stairs get no railing.</li>
+<li>Walls that were scanned from one side only become 200 mm thick.</li>
+<li>Levels are found in the scan. To keep to your own, tick <b>use only the levels that are in the model</b>.</li>
+<li>If you corrected the last plan with <a href="#mark-up">Mark up</a>, your version is used unless you untick it.</li>
+</ul>
+<h2>If something goes wrong</h2>
+<ul>
+<li>A step that fails does not stop the others. Click the button of that tool to try it by itself.</li>
+<li>To take everything out, undo step by step, or close the model without saving.</li>
+<li>Revit can still show a message of its own. The run waits until you answer it.</li>
+</ul>
+<p>For the best result, use <a href="#detect">Detect</a> and correct the plan with <a href="#mark-up">Mark up</a> first. Then click <b>Automatic</b> for the rest.</p>

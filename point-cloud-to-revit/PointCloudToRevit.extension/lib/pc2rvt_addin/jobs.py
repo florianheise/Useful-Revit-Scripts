@@ -24,6 +24,9 @@ MAY_BE_RUNNING = 3600  # seconds in which an unfinished job is left alone
 
 def new_job():
     folder = os.path.join(JOBS, time.strftime(NAME))
+    while os.path.isdir(folder):  # two jobs in one second
+        time.sleep(0.2)
+        folder = os.path.join(JOBS, time.strftime(NAME))
     os.makedirs(folder)
     return folder
 
@@ -31,6 +34,11 @@ def new_job():
 def write_json(path, data):
     # IronPython 2.7 cannot escape accented letters, so write them as they are.
     text = json.dumps(data, indent=1, ensure_ascii=False)
+    with io.open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def write_text(path, text):
     with io.open(path, "w", encoding="utf-8") as f:
         f.write(text)
 
@@ -158,15 +166,16 @@ def run_engine(*folders, **options):
     return output.strip()
 
 
-def open_markup(folder):
+def open_markup(folder, page="markup"):
     """Open the page for corrections in the browser. Raises RuntimeError if it does not start.
 
     The page needs a small program behind it, which stops by itself when the page is closed.
+    page is the part of the engine that serves it: "markup" for the plan, "checklist" for a list.
     """
-    log = os.path.join(folder, "markup.log")
+    log = os.path.join(folder, page + ".log")
     if os.path.isfile(log):
         os.remove(log)
-    process = Process.Start(_engine("pc2rvt.markup", folder))
+    process = Process.Start(_engine("pc2rvt." + page, folder))
     if process.WaitForExit(4000) and process.ExitCode != 0:
         text = "It stopped at once."
         if os.path.isfile(log):

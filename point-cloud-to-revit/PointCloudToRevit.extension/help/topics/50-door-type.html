@@ -1,0 +1,25 @@
+<!--
+title: Door type
+group: Tools
+buttons: Types.panel/Door type.pushbutton
+-->
+<p>Makes a loadable door family from one door in the scan.</p>
+<p class="untested">New: this button has not been run in Revit yet.</p>
+<ol class="steps">
+<li>Open a 3D view and set its section box around the door, up to 5 m long. Include the floor and at least 100 mm of wall on both sides and above. If the door stands open, include the whole leaf.
+<figure class="drawing"><img src="images/box-door.svg" alt="One door inside a dashed box with some wall on both sides and above"></figure></li>
+<li>Click <b>Door type</b>. The measured door opens in your browser. Check it.</li>
+<li>In Revit, choose the measured size or the nearest Australian standard leaf size.</li>
+<li>Name the family. It is loaded into the model.</li>
+<li>Place it with <b>Architecture &gt; Door</b>, or choose it when you click <b>Create</b>.</li>
+</ol>
+<h2>What is measured</h2>
+<p>Width between the frame, height, leaf thickness, how far the leaf is set back, architraves, one pane of glass, single or double leaves, and the hinge side. What the scan does not show is assumed, and the page and the report say so.</p>
+<h2>For a good result</h2>
+<ul>
+<li>Scan both sides of the door. From one side, the wall thickness and often the leaf thickness stay unknown.</li>
+<li>An open leaf that hides the wall beside it makes the width up to 30 mm less exact.</li>
+<li>A closed door that is level with the wall and has no architrave cannot be measured from that side.</li>
+<li>Handles, panels, sidelights, fanlights and sliding doors are not made.</li>
+</ul>
+<p>If Revit's template <b>Metric Door.rft</b> is not found, you are asked for it.</p>
