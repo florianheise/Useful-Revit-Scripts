@@ -1,0 +1,28 @@
+<!--
+title: Stairs
+group: Tools
+buttons: Stairs.panel/Stairs.pushbutton
+-->
+<p>Finds the stairs in the scan and creates them as Revit stairs, with flights, winders, curves and landings.</p>
+<p class="untested">New: this button has not been run in Revit yet.</p>
+<ol class="steps">
+<li>Open a 3D view and set the section box around the stair. Take in the floors at its foot and top. A box around the whole building works too, but takes longer.</li>
+<li>Click <b>Stairs</b>. A page with a plan and sections opens in your browser. Orange risers were found, dashed red ones were hidden and filled in.</li>
+<li>In Revit, tick the stairs to create, choose a stair type, and choose a railing type or no railing.</li>
+</ol>
+<p>Each stair is one undo step, and its railing another. A second run does not replace stairs from the first, so delete those first.</p>
+<h2>What you get</h2>
+<ul>
+<li>Straight flights and curved flights become ordinary Revit runs. Flights with winders become sketched runs.</li>
+<li>Landings get the outline that was scanned. A landing at a level of the model ends one stair and starts the next.</li>
+<li>All risers of a stair have the same height, because Revit only makes them so. The report says which ones were scanned higher or lower.</li>
+<li>If your stair type does not allow such steep or short steps, a copy of it named “(scan)” with wider limits is used.</li>
+</ul>
+<h2>For a good result</h2>
+<ul>
+<li>Add a level at each floor first. Revit needs at least two.</li>
+<li>Check the width. Treads that are partly hidden, or a wall close beside the stair, can change it.</li>
+<li>Risers are drawn at the front edge of the treads. If the treads overhang, and your stair type has a nosing, move the stair back by that much.</li>
+<li>A railing goes on both sides. Delete the one next to a wall. <a href="#handrail-type">Handrail type</a> makes a railing type from the scan.</li>
+<li>Stairs with fewer than three risers, ladders and ramps are not found.</li>
+</ul>

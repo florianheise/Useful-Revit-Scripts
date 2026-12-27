@@ -74,6 +74,25 @@ The scan always takes priority:
 
 The preview and the Mark up page show the lines. New walls and edges snap to them, and **Add the lines of the survey** under Roofs copies them so that you can correct them before building the roof. Text in the drawing, such as spot heights, cannot be read. Examples do not keep the drawing or its name.
 
+## Make the stairs
+
+**Stairs** finds the stairs in the scan and creates them as Revit stairs.
+
+1. Open a 3D view and set the section box around the stair, with the floors at its foot and top. A box around the whole building works too.
+2. Click **Stairs**. A page in your browser shows each stair in plan and section over the scanned points, with its risers, going and width.
+3. Tick the stairs to create. Choose a stair type, and a railing type or no railing. The report is saved as `create-report-….txt` in the job folder.
+
+- **Flights:** a straight flight is fitted as a whole, with one rise and one going, so treads that were hardly scanned are found too. Up to three hidden treads in a row are filled in and marked. Straight and curved flights become ordinary runs, and flights with winders sketched runs. A run that Revit makes in another place or with another number of risers is replaced by a sketched one.
+- **Landings** get the scanned outline. A landing within 60 mm of a level in the model ends one stair and starts the next.
+- **Risers** of one stair all get the same height, because Revit makes them so. Those scanned more than 15 mm higher or lower are listed.
+- **Limits of the type:** if the chosen stair type does not allow the scanned steps, a copy named `… (scan)` with wider limits is made.
+- Risers are drawn at the front edge of the treads. The overhang of the treads is not measured.
+- If the floor at the foot or top is not in the scan, the stair ends at a level there, or one more riser is assumed. The page says so.
+- Winders and curved flights are only found if all their treads were scanned. Winders between two flights that do not lie square to each other may be refused by Revit.
+- A railing goes on both sides, also next to a wall. Stringers, the underside, and the shape of railings are not taken from the scan.
+- Stairs with fewer than three risers or narrower than 500 mm are left out, and so are ladders and ramps.
+- Each stair is one undo step, and its railing another. A second run does not replace the first stairs.
+
 ## Save examples
 
 **Save example** stores a corrected building in a folder that you pick, to test the detection against. It saves the scan next to the correct walls, floors, ceilings, roofs and openings, taken from the finished Revit model or from your marked-up plan. The files do not contain the name of the model, but they do hold the scan of the building, so treat them as private.
@@ -117,7 +136,7 @@ It gives a first draft to check, not a finished model.
 - **Columns:** free-standing ones from 80 mm to 1 m wide, round or rectangular, that reach what is overhead. Columns built into a wall are not separated from it. Create models each one as a solid of the scanned size in the Columns category, so no family is needed. Revit gives add-ons no way to make a true in-place family. These solids (DirectShapes) are the nearest thing to one, but Edit In-Place and Cut Geometry do not work on them. To change the size, delete the column and model it again.
 - **Curves:** curved walls become arc walls, with their doors and windows. Curved edges of floors, ceilings, soffits, flat roofs and scanned roof planes become true arcs. Every curve is a part of a circle, or several joined together. In traced edges, curves shorter than 1.5 m, or that turn less than 35°, are drawn straight.
 - **Exterior soffits:** flat undersides of eaves, porches and balconies next to the house become ceilings, from the wall to the edge that was scanned. Their Comments say "exterior soffit". Where only part of an eave was scanned, the soffit can be too short, so check these. A sloping soffit is not made separately: it is the underside of its roof.
-- Curved roof surfaces, such as vaults, cones and domes, are not modelled. Pitched roofs that are completed keep straight eaves. Stairs and services are not modelled either.
+- Curved roof surfaces, such as vaults, cones and domes, are not modelled. Pitched roofs that are completed keep straight eaves. Services are not modelled either. For stairs, see [Make the stairs](#make-the-stairs).
 - Floors are flat. Voids of 1.5 m² or more are kept on upper storeys. The lowest storey is filled in, so an opening to a cellar is not cut.
 - Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
@@ -145,6 +164,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
 - **Aerial picture:** driven in a browser with a drawn picture of the roof of the real house, turned by 25°. The roof built from traced lines had the same ridge height as before, within 20 mm. The automatic layout was run on eight houses in an open aerial photo of Auckland (LINZ, CC BY 4.0) with made-up walls: on seven it kept the right layout it was given, and on the eighth it found the gables that were missing from it. Where a step in the roof was left out of the walls, it stayed missing. With the scan of the real house and one real picture, it gave two separate pyramid roofs with low roofs beside them, as the picture shows, also when the picture was up to 600 mm out of place.
 - **Survey drawing:** made-up drawings, some up to 800 mm out of place and turned with the building. On the scan of the real house, with a made-up outline 700 mm out of place, it was put back within 10 mm. Reading a drawing was run with a stand-in for Revit. No real survey has been tried.
-- **Not confirmed in Revit:** reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
+- **Stairs:** made-up straight, U-shaped, L-shaped, winder and curved stairs at several rotations and densities, some with hidden treads. All got the right number of risers. Steps came out within 2 mm and riser positions of straight stairs within 30 mm at normal density. In the stairwell of the 3DSES scan it found both flights and the landing between them. Going (299 mm) and width (1.28 and 1.32 m) agree with the CAD model of that school (299 mm and 1.30 to 1.32 m). In a copy of a real house scan with about 65 mm between points it found the U-shaped stair with its 16 risers and nothing else. That is the limit: turned or thinned a little further, parts of it were missed in half of the tries. The Revit side was run with a stand-in for Revit, and its calls were compiled against the Revit 2027 API.
+- **Not confirmed in Revit:** creating stairs, reading a survey drawing, roofs laid out from a picture or built from traced lines, curved walls and edges, exterior soffits, Save example, attaching walls to them, and how Revit joins the new walls.
 
 To run the tests: `pip install numpy scipy pytest`, then `pytest` in this folder.
