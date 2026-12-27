@@ -37,6 +37,16 @@ Each new element's Comments parameter records the measured thickness and, for wa
 
 If the floor is not in the box, it asks for the height. The report is saved as `create-report-….txt` in the job folder.
 
+## Add gutters, barges and flashings
+
+**Gutters and flashings** looks in the scan along the edges of the roofs in the model, or of the selected roofs only.
+
+1. Run Create first, or draw the roofs. No section box is needed, because it reads a narrow strip along each roof edge.
+2. Click **Gutters and flashings**. The page in your browser shows a plan of the edges and each profile over the scanned points. Dashed means assumed.
+3. Tick what to create. Measured and assumed ones are listed separately.
+
+It draws a profile family for each size and uses Revit's gutter tool for gutters. Revit has no tool for barges and flashings, so these are made with its fascia tool. One undo removes everything, and a second run offers to replace the first.
+
 ## Correct the plan
 
 **Mark up** opens the plan in your browser, over a picture of the scan. Use a mouse, a pen or a finger. It saves as you go, and **Undo** takes any step back. The original result is kept.
@@ -134,6 +144,9 @@ It gives a first draft to check, not a finished model.
 - **Supports of a handrail:** brackets are taken from a handrail support family that is loaded in the model. Their spacing comes from the scan, their shape does not. If fewer than two were seen, they go at the posts, or 1 m apart on a wall, and the report says that this is assumed. Revit gives brackets to handrails only, not to top rails.
 - **Coarse scans:** with points more than 15 mm apart, the section of a rail cannot be measured. Rails, their heights and the posts are still found, and the size is taken as 42 mm for rails and 50 mm for posts. The preview says so. Balusters are not found in such a scan.
 - A low wall under a railing is recognised and reported, but it is not part of the type.
+- **Gutters** come out as quad, half round, square or ogee, whichever is closest to the scan. Edges that were not scanned get the gutter measured elsewhere on the building, or else a 115 x 90 mm quad. The page and the type name say if a size is assumed.
+- **Flashings** are thin sheet and often do not show in a scan. Then they get usual sizes: 150 mm over the roof, 100 mm up a wall, 150 mm legs on ridge and hip cappings. Valleys are always assumed, because they lie under the roofing. Sheet metal is drawn 2 mm thick.
+- Gutters, barges and flashings sit on the roof edge of the model. If the scan shows them elsewhere, the page says by how much. Box gutters, parapet cappings, step flashings, downpipes, eaves fascias and stop ends are not made.
 - Glazed or thinly scanned walls are often missed.
 - Shelving that reaches the ceiling can be taken for a wall.
 
@@ -156,6 +169,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 - **Curves:** a made-up house with a half-round end, a curved partition, a curved window, a door on an arc and a soffit all round, at two rotations. Radii came out within 30 mm and wall thickness within 10 mm.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Handrail type:** 14 made-up handrails, level and on a stair, on a wall and free-standing. All 14 kinds were right, and the sections came out within 5 mm. Brackets on a wall were found within 10 mm. In the stairwell of the 3DSES scan it recognised three pieces of tube handrail on a wall (32 to 34 mm) and a balustrade with a handrail beside it. Their true sizes are not known. The wall brackets there came out 1.10 m apart in all three pieces. On a thinned copy of a real house, with one point every 50 mm, it found the three rails of each of two balcony railings and a post, but such a copy cannot show the profile. The API calls compile against the Revit 2027 API, and the button was run with a stand-in for Revit. It has not been run in Revit yet.
+- **Gutters and flashings:** made-up roof edges only, no real scan yet. Five gutters seen from the ground, of all four shapes, were recognised, with width, height and position within 8 mm at 2 mm noise. Their curves were drawn with the same formulas that the detection uses, so real gutters will fit less well. Barges, a ridge capping and an apron flashing that stands 10 mm off the wall were measured too. Bare fascias, brackets, downpipes and flush gable walls were not taken for gutters or barges. The API calls compile against the Revit 2027 API. Creating was run with a stand-in for Revit that places profiles flipped, turned or shifted, because it is not known which way round Revit does it: the add-on measures where each one ends up, and flips or redraws it until it is within 3 mm. It has not been run in Revit yet.
 - **Revit calls:** the API calls compile against the Revit 2027 API. Reading and creating, curves included, were run in IronPython 2.7 and 3.4 with a stand-in for Revit.
 - **In Revit 2027:** Detect, Mark up and Create have run on a real two-storey house. Create made 126 walls, 36 doors, 21 windows, 4 floors, 24 ceilings and all 8 roofs, but the roofs came out as plain solids. The cause was one wrong argument in the add-on's call to Revit. After it was corrected, a second run made 140 walls, 31 ceilings and soffits and 21 roofs, and none of the roofs had to be made in another way. One roof stopped short of its ridge there. That is corrected too, but not run in Revit yet. Outside Revit, on a thinned copy of that scan, Detect found the garage, the lower rooms, most of the walls, doors and windows, and the ceilings, checked by eye. From three partly scanned slopes it now builds one connected hipped roof per storey. How much of that matches the real roof has not been checked. Some were missed and some are false.
 - **Mark-up page:** also driven in a browser with mouse, pen and touch input. On a real scan, five of six walls sketched roughly over known ones landed within 5 mm of them, with the same thickness. The sixth was off by 32 mm, because only one face was found.
