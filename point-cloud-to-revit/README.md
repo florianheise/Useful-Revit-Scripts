@@ -27,6 +27,28 @@ Create makes the wall types itself, in steps of 10 mm. They are named after thei
 
 Each new element's Comments parameter records the measured thickness and, for walls, the confidence.
 
+### All in one go
+
+**Automatic** attempts the whole conversion without stopping.
+
+1. Save the model, or use a copy. Open a 3D view and set a section box around the building, with the ground and the trees if you want those too. Without a section box the whole point cloud is converted.
+2. Click **Automatic** and tick what to make. Everything is ticked to begin with, except what an earlier run has put in the model.
+3. Click **Start**. Revit cannot be used until it is done, which can take long. **Cancel** on the progress bar skips a step or ends the run.
+4. A report opens in your browser. For each step it says what was made, what failed and why, and what to check.
+
+It runs in this order: walls, floors, ceilings, columns and roofs, then doors and windows, stairs, fixed joinery, lights and power, gutters and flashings, ground, trees, and scanned finishes. If one step fails, the others go on. What you would otherwise be asked is decided like this:
+
+- **Doubtful finds are left out:** walls, doors, windows and columns with a confidence under 0.5, low-confidence trees, and everything that starts unticked in the lists of the other buttons. The report says how many, and which button brings them back.
+- **Doors and windows** that the close look confirms get families. The others stay plain openings.
+- **Types** are the ones that the model uses by default, and the first toposolid type by name. Stairs get no railing. Walls scanned from one side are 200 mm thick.
+- **Levels** are found in the scan, and new ones are made at floors and roofs where the model has none. Tick the option to use only the levels of the model.
+- **Survey drawing:** used if there is only one, or one that you used with Detect before.
+- **Gutters, barges and flashings** are made only where the scan shows them.
+- **Finishes** are painted only on elements that came from the scan.
+- **Your corrections:** if you have changed the latest plan with **Mark up**, the option to use it is ticked and Detect is not run again.
+
+If Revit has no family template that a step needs, it says so before the start. Each step is at least one undo step, and each stair is one of its own. If Create meets an error in Revit, the first remedy that Revit offers is used, which often deletes the element, and the report lists it. Revit can still show a message of its own that waits for an answer.
+
 ### Trees
 
 1. For part of a large scan, open a 3D view and set a section box. Include the ground around the trees.
@@ -331,6 +353,7 @@ Detection settings and their defaults are in `engine/pc2rvt/settings.py`.
 ## What has been tested
 
 - **Detection:** made-up two-storey buildings with noise, furniture, doors, windows, a stair void, a garden, a sunken garage, rooms with different floor and ceiling heights, and gable, hipped, flat and raked roofs. Wall ends came out within 30 mm and measured thickness within 5 mm at normal density. In a building with four windows, three doors, two columns, a cupboard and a picture, it found exactly the openings and columns that are there, within 30 mm. Ceilings came out within 10 mm in height, including a bulkhead and a stair void. A hip roof of which less than half was scanned, and a gable roof scanned from one side, were completed with every corner within 120 mm.
+- **Automatic:** not run in Revit yet. Whole runs on a made-up furnished house with a roof and a stair, with the real detection, but with stand-ins for Revit and for the functions that write to the model. Also in IronPython 2.7, which pyRevit uses, with steps that fail or are cancelled.
 - **Curves:** a made-up house with a half-round end, a curved partition, a curved window, a door on an arc and a soffit all round, at two rotations. Radii came out within 30 mm and wall thickness within 10 mm.
 - **A real laser scan:** three areas of a school from the [3DSES dataset](https://zenodo.org/records/13323342), by eye only. It found most of the main walls. It found the ceilings of the office and the corridor. It missed the stairwell and parts of the office walls that the scan covers thinly.
 - **Handrail type:** 14 made-up handrails, level and on a stair, on a wall and free-standing. All 14 kinds were right, and the sections came out within 5 mm. Brackets on a wall were found within 10 mm. In the stairwell of the 3DSES scan it recognised three pieces of tube handrail on a wall (32 to 34 mm) and a balustrade with a handrail beside it. Their true sizes are not known. The wall brackets there came out 1.10 m apart in all three pieces. On a thinned copy of a real house, with one point every 50 mm, it found the three rails of each of two balcony railings and a post, but such a copy cannot show the profile. The API calls compile against the Revit 2027 API, and the button was run with a stand-in for Revit. It has not been run in Revit yet.

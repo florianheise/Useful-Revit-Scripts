@@ -24,6 +24,9 @@ MAY_BE_RUNNING = 3600  # seconds in which an unfinished job is left alone
 
 def new_job():
     folder = os.path.join(JOBS, time.strftime(NAME))
+    while os.path.isdir(folder):  # two jobs in one second
+        time.sleep(0.2)
+        folder = os.path.join(JOBS, time.strftime(NAME))
     os.makedirs(folder)
     return folder
 
@@ -31,6 +34,11 @@ def new_job():
 def write_json(path, data):
     # IronPython 2.7 cannot escape accented letters, so write them as they are.
     text = json.dumps(data, indent=1, ensure_ascii=False)
+    with io.open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def write_text(path, text):
     with io.open(path, "w", encoding="utf-8") as f:
         f.write(text)
 

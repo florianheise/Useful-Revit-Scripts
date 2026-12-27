@@ -17,6 +17,7 @@ The C# behind the **Find trees**, **Send to TreeID** and **Update from TreeID** 
 - It is compiled against the first Revit 2027 release. A file built against a later update does not load in an earlier one.
 - pyRevit makes the buttons, so there is no installer or `.addin` file. It is one file, for Revit 2027 only.
 
+- `AutomaticTrees` finds and places trees without a window, for the **Automatic** button.
 - It sends trees straight to the TreeID app and brings the identifications back. This needs a TreeID app that has `/api/site`. The app's address and access code are kept in `%LOCALAPPDATA%\PointCloudToRevit\treeid.json`, not in the model.
 - A tree copied in Revit gets its own id and number for good the first time it is sent.
 

@@ -1,0 +1,2 @@
+title: Automatic
+tooltip: Attempts the whole conversion in one go. You tick what to make, and it then runs Detect, Create and the other tools one after another without asking. It makes only what is likely, carries on if a step fails, and ends with a report of what was made and what to check.

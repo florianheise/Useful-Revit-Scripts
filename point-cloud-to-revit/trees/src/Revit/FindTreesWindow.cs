@@ -143,7 +143,7 @@ internal sealed class FindTreesWindow : Window
         else ShowTrees(scan, trees);
     }
 
-    private static void MeasureTrunk(ScanReader scan, DetectedTree tree)
+    internal static void MeasureTrunk(ScanReader scan, DetectedTree tree)
     {
         if (!tree.TrunkSeen) return;
         var box = new Box(tree.X - TrunkFitter.Reach, tree.Y - TrunkFitter.Reach, tree.GroundZ + TrunkFitter.From,
